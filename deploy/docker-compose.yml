@@ -50,6 +50,9 @@ services:
       - ./overrides/system/controllers/api.php:/var/www/html/system/controllers/api.php:ro
       - ./overrides/system/controllers/reports.php:/var/www/html/system/controllers/reports.php:ro
       - ./overrides/ui/ui/reports-trial.tpl:/var/www/html/ui/ui/reports-trial.tpl:ro
+      # Trial user -> paid conversion page + voucher Extend / Reactivate
+      - ./overrides/ui/ui/trial-convert.tpl:/var/www/html/ui/ui/trial-convert.tpl:ro
+      - ./overrides/ui/ui/voucher.tpl:/var/www/html/ui/ui/voucher.tpl:ro
       - ./overrides/ui/ui/recharge.tpl:/var/www/html/ui/ui/recharge.tpl:ro
       - ./overrides/ui/ui/recharge-user.tpl:/var/www/html/ui/ui/recharge-user.tpl:ro
       - ./overrides/ui/ui/customers.tpl:/var/www/html/ui/ui/customers.tpl:ro
@@ -104,19 +107,24 @@ services:
 
 
 
+  # Each script runs under a timeout: a poller that hung on the router socket
+  # once blocked this loop (and so voucher expiry) for 26 days.
   # Runs traffic-poller.php every 60s. Reuses the upstream app image because
   # the override file mounts already supply the customised poller and config.
   nuxbill-cron:
     image: animegasan/phpnuxbill:latest
     container_name: phpnuxbill-cron
+    # init is required with the timeouts below: without it sh is PID 1, adopts
+    # busybox timeout's watcher processes, and `sleep 60` returns at once.
+    init: true
     restart: unless-stopped
     depends_on:
       nuxbill-db:
         condition: service_healthy
     command: >
       sh -c "while true; do
-        php /var/www/html/system/traffic-poller.php || echo poller-exit=$$?;
-        php /var/www/html/system/hotspot-voucher-expiry.php || echo voucher-exit=$$?;
+        timeout 120 php /var/www/html/system/traffic-poller.php || echo poller-exit=$$?;
+        timeout 120 php /var/www/html/system/hotspot-voucher-expiry.php || echo voucher-exit=$$?;
         sleep 60;
       done"
     volumes:

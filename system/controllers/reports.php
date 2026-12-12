@@ -62,6 +62,49 @@ switch ($action) {
         )->find_many();
         $sessions = ORM::for_table('tbl_hotspot_trials')
             ->order_by_desc('id')->limit(200)->find_many();
+        // Billing account + plan state per mobile number, for the "convert to
+        // paid / extend" actions. An account is matched the way the captive
+        // portal creates it (username = mobile), else by the phone-number field.
+        $accounts = [];
+        $phones = [];
+        foreach ($grouped as $g) {
+            $phones[] = (string) $g['phone'];
+        }
+        if ($phones) {
+            $byPhone = [];
+            $custs = ORM::for_table('tbl_customers')
+                ->where_raw('(`username` IN (' . implode(',', array_fill(0, count($phones), '?')) . ')'
+                    . ' OR `phonenumber` IN (' . implode(',', array_fill(0, count($phones), '?')) . '))',
+                    array_merge($phones, $phones))
+                ->find_many();
+            foreach ($custs as $cu) {
+                // username match wins over a phone-number match
+                if (in_array((string) $cu['username'], $phones, true)) {
+                    $byPhone[(string) $cu['username']] = $cu;
+                } elseif (!isset($byPhone[(string) $cu['phonenumber']])) {
+                    $byPhone[(string) $cu['phonenumber']] = $cu;
+                }
+            }
+            $nowTs = time();
+            foreach ($byPhone as $ph => $cu) {
+                $rc = ORM::for_table('tbl_user_recharges')->where('customer_id', $cu['id'])->find_one();
+                $state = 'noplan';
+                $until = '';
+                if ($rc) {
+                    $expTs = strtotime($rc['expiration'] . ' ' . $rc['time']);
+                    $state = ($rc['status'] == 'on' && $expTs > $nowTs) ? 'active' : 'expired';
+                    $until = date('Y-m-d H:i', $expTs);
+                }
+                $accounts[$ph] = [
+                    'username' => $cu['username'],
+                    'state'    => $state,
+                    'until'    => $until,
+                    'plan'     => $rc ? $rc['namebp'] : '',
+                    'type'     => $rc ? $rc['type'] : '',
+                ];
+            }
+        }
+        $ui->assign('accounts', $accounts);
         $ui->assign('grouped', $grouped);
         $ui->assign('sessions', $sessions);
         run_hook('view_trial_users'); #HOOK

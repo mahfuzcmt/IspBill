@@ -132,6 +132,15 @@ switch ($action) {
                 $v1->status = "1";
                 $v1->user = $c['username'];
                 $v1->save();
+                // The code now lives on the customer's account: remove its own
+                // captive-portal login so the same voucher can't be used twice.
+                if (!$config['radius_mode']) {
+                    $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
+                    if ($client) {
+                        try { Mikrotik::removeHotspotActiveUser($client, $code); } catch (Throwable $e) {}
+                        try { Mikrotik::removeHotspotUser($client, $code); } catch (Throwable $e) {}
+                    }
+                }
                 // Telegram to Admin
                 Message::sendTelegram('#u' . $c['username'] . " Activate #Voucher #Hotspot\n" . $p['name_plan'] .
                     "\nCode: " . $code .
@@ -144,6 +153,9 @@ switch ($action) {
                         if ($client) {
                             try { Mikrotik::removePpoeUser($client, $c['username']); } catch (Throwable $e) {}
                             try { Mikrotik::addPpoeUser($client, $p, $c); } catch (Throwable $e) {}
+                            // End the running session so the customer reconnects on the new profile at once.
+                            // Without it the old session keeps the Suspended profile until their router reboots.
+                            try { Mikrotik::removePpoeActive($client, $c['username']); } catch (Throwable $e) {}
                         }
                     }
 
@@ -178,6 +190,9 @@ switch ($action) {
                         $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
                         if ($client) {
                             try { Mikrotik::addPpoeUser($client, $p, $c); } catch (Throwable $e) {}
+                            // End the running session so the customer reconnects on the new profile at once.
+                            // Without it the old session keeps the Suspended profile until their router reboots.
+                            try { Mikrotik::removePpoeActive($client, $c['username']); } catch (Throwable $e) {}
                         }
                     }
 

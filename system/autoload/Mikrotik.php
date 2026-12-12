@@ -484,6 +484,66 @@ class Mikrotik
     }
 
     /**
+     * Give a hotspot account access on the router, picking the working path.
+     *
+     * Tries the REST API first (the proven path on RouterOS v7) and falls back
+     * to the legacy API for routers without REST. Returns null on success or a
+     * short error string, so callers can tell the admin the router push failed
+     * instead of silently recording a recharge that grants no access.
+     *
+     * @param array|null $router       Mikrotik::info() row
+     * @param array      $plan         tbl_plans row
+     * @param array      $customer     ['username' => ..., 'password' => ...]
+     * @param bool       $keepExisting true = leave an existing router user (and
+     *                                 its live session / counters) untouched and
+     *                                 only create it when missing
+     */
+    public static function provisionHotspotUser($router, $plan, $customer, $keepExisting = false)
+    {
+        if (!$router || empty($router['ip_address'])) {
+            return 'router not found';
+        }
+        try {
+            if ($keepExisting) {
+                $host  = explode(':', $router['ip_address'])[0];
+                $check = self::restRequest(
+                    'http://' . $host . '/rest/ip/hotspot/user?name=' . rawurlencode($customer['username']),
+                    'GET', null, $router['username'], $router['password']
+                );
+                if (!$check['ok']) {
+                    throw new Exception('REST unreachable (' . $check['error'] . ')');
+                }
+                if (is_array($check['data']) && count($check['data']) > 0) {
+                    return null; // already there, leave it alone
+                }
+            }
+            self::upsertHotspotUserRest($router['ip_address'], $router['username'], $router['password'], $plan, $customer);
+            return null;
+        } catch (Throwable $restError) {
+            $client = self::tryClient($router['ip_address'], $router['username'], $router['password']);
+            if (!$client) {
+                return 'router unreachable (' . $restError->getMessage() . ')';
+            }
+            try {
+                if ($keepExisting) {
+                    $req = new RouterOS\Request('/ip/hotspot/user/print');
+                    $req->setArgument('.proplist', '.id');
+                    $req->setQuery(RouterOS\Query::where('name', $customer['username']));
+                    if ($client->sendSync($req)->getProperty('.id')) {
+                        return null;
+                    }
+                } else {
+                    try { self::removeHotspotUser($client, $customer['username']); } catch (Throwable $e) {}
+                }
+                self::addHotspotUser($client, $plan, $customer);
+                return null;
+            } catch (Throwable $e) {
+                return $e->getMessage();
+            }
+        }
+    }
+
+    /**
      * Minimal RouterOS REST helper using the built-in HTTP stream wrapper
      * (the curl extension is not installed in the app container). Returns
      * ['ok' => bool, 'error' => string, 'data' => mixed].

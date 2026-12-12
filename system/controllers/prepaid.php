@@ -80,6 +80,139 @@ if (!function_exists('prepaid_sync_voucher_status')) {
     }
 }
 
+/**
+ * Expiry timestamp for a plan's validity, counted from $baseTs (default now).
+ */
+if (!function_exists('prepaid_plan_expiry_ts')) {
+    function prepaid_plan_expiry_ts($plan, $baseTs = null)
+    {
+        $baseTs = $baseTs ?: time();
+        $n = max(1, (int) $plan['validity']);
+        switch ($plan['validity_unit']) {
+            case 'Months': return strtotime("+$n month", $baseTs);
+            case 'Hrs':    return strtotime("+$n hour", $baseTs);
+            case 'Mins':   return strtotime("+$n minute", $baseTs);
+            default:       return strtotime("+$n day", $baseTs);
+        }
+    }
+}
+
+/**
+ * Parse an admin-entered expiry (<input type="datetime-local">, "Y-m-dTH:i").
+ * Returns a future timestamp, or 0 if empty / unparseable / not in the future.
+ */
+if (!function_exists('prepaid_parse_expiry')) {
+    function prepaid_parse_expiry($value)
+    {
+        $value = trim(str_replace('T', ' ', (string) $value));
+        if ($value === '') {
+            return 0;
+        }
+        $ts = strtotime($value);
+        return ($ts && $ts > time()) ? $ts : 0;
+    }
+}
+
+/**
+ * Put a hotspot customer on a paid plan until $expiryTs: provision the router
+ * user first (so a router failure never records access that doesn't exist),
+ * then write the active-plan row and, optionally, the sale transaction.
+ *
+ * @return string|null router error (nothing saved), or null on success
+ */
+if (!function_exists('prepaid_activate_hotspot')) {
+    function prepaid_activate_hotspot($customer, $plan, $routerName, $method, $expiryTs, $recordSale, $keepRouterUser = false)
+    {
+        global $config;
+        if (empty($config['radius_mode'])) {
+            $err = Mikrotik::provisionHotspotUser(
+                Mikrotik::info($routerName), $plan,
+                ['username' => $customer['username'], 'password' => $customer['password']],
+                $keepRouterUser
+            );
+            if ($err !== null) {
+                return $err;
+            }
+        }
+
+        $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->find_one();
+        if (!$b) {
+            $b = ORM::for_table('tbl_user_recharges')->create();
+            $b->recharged_on = date('Y-m-d');
+        }
+        if ($recordSale) {
+            $b->recharged_on = date('Y-m-d');
+        }
+        $b->customer_id = $customer['id'];
+        $b->username    = $customer['username'];
+        $b->plan_id     = $plan['id'];
+        $b->namebp      = $plan['name_plan'];
+        $b->expiration  = date('Y-m-d', $expiryTs);
+        $b->time        = date('H:i:s', $expiryTs);
+        $b->status      = 'on';
+        $b->method      = $method;
+        $b->routers     = $routerName;
+        $b->type        = 'Hotspot';
+        $b->save();
+
+        if ($recordSale) {
+            $t = ORM::for_table('tbl_transactions')->create();
+            $t->invoice      = 'INV-' . _raid(5);
+            $t->username     = $customer['username'];
+            $t->plan_name    = $plan['name_plan'];
+            $t->price        = $plan['price'];
+            $t->recharged_on = date('Y-m-d');
+            $t->expiration   = date('Y-m-d', $expiryTs);
+            $t->time         = date('H:i:s', $expiryTs);
+            $t->method       = $method;
+            $t->routers      = $routerName;
+            $t->type         = 'Hotspot';
+            $t->save();
+        }
+        return null;
+    }
+}
+
+/**
+ * A voucher redeemed onto a customer account must stop working as a
+ * stand-alone captive-portal login, or the same code buys access twice.
+ */
+if (!function_exists('prepaid_retire_voucher_login')) {
+    function prepaid_retire_voucher_login($voucher)
+    {
+        global $config;
+        if ($voucher['type'] !== 'Hotspot' || !empty($config['radius_mode'])) {
+            return;
+        }
+        $mt = Mikrotik::info($voucher['routers']);
+        if (!$mt) {
+            return;
+        }
+        $client = Mikrotik::tryClient($mt['ip_address'], $mt['username'], $mt['password']);
+        if ($client) {
+            try { Mikrotik::removeHotspotActiveUser($client, $voucher['code']); } catch (Throwable $e) {}
+            try { Mikrotik::removeHotspotUser($client, $voucher['code']); } catch (Throwable $e) {}
+        }
+    }
+}
+
+/**
+ * Trial user (by mobile number) -> the billing account + active plan, if any.
+ * Matches the account the captive-portal registration would have created
+ * (username = phone), falling back to the phone-number field.
+ */
+if (!function_exists('prepaid_trial_account')) {
+    function prepaid_trial_account($phone)
+    {
+        $c = ORM::for_table('tbl_customers')->where('username', $phone)->find_one();
+        if (!$c) {
+            $c = ORM::for_table('tbl_customers')->where('phonenumber', $phone)->find_one();
+        }
+        $b = $c ? ORM::for_table('tbl_user_recharges')->where('customer_id', $c['id'])->find_one() : null;
+        return [$c ?: null, $b ?: null];
+    }
+}
+
 switch ($action) {
     case 'list':
         $ui->assign('xfooter', '<script type="text/javascript" src="ui/lib/c/prepaid.js"></script>');
@@ -178,10 +311,10 @@ switch ($action) {
             if ($type == 'Hotspot') {
                 if ($b) {
                     if(!$config['radius_mode']){
-                        $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
-                        if ($client) {
-                            try { Mikrotik::removeHotspotUser($client,$c['username']); } catch (Throwable $e) {}
-                            try { Mikrotik::addHotspotUser($client,$p,$c); } catch (Throwable $e) {}
+                        // REST first (the legacy add fails on RouterOS v7), legacy as fallback.
+                        $pushErr = Mikrotik::provisionHotspotUser($mikrotik, $p, $c);
+                        if ($pushErr !== null) {
+                            _log('Hotspot provisioning failed for ' . $c['username'] . ': ' . $pushErr, 'Admin', $admin['id']);
                         }
                     }
 
@@ -213,9 +346,10 @@ switch ($action) {
                     $t->save();
                 } else {
                     if(!$config['radius_mode']){
-                        $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
-                        if ($client) {
-                            try { Mikrotik::addHotspotUser($client,$p,$c); } catch (Throwable $e) {}
+                        // REST first (the legacy add fails on RouterOS v7), legacy as fallback.
+                        $pushErr = Mikrotik::provisionHotspotUser($mikrotik, $p, $c);
+                        if ($pushErr !== null) {
+                            _log('Hotspot provisioning failed for ' . $c['username'] . ': ' . $pushErr, 'Admin', $admin['id']);
                         }
                     }
 
@@ -258,6 +392,9 @@ switch ($action) {
                         if ($client) {
                             try { Mikrotik::removePpoeUser($client,$c['username']); } catch (Throwable $e) {}
                             try { Mikrotik::addPpoeUser($client,$p,$c); } catch (Throwable $e) {}
+                            // End the running session so the customer reconnects on the new profile at once.
+                            // Without it the old session keeps the Suspended profile until their router reboots.
+                            try { Mikrotik::removePpoeActive($client,$c['username']); } catch (Throwable $e) {}
                         }
                     }
 
@@ -292,6 +429,9 @@ switch ($action) {
                         $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
                         if ($client) {
                             try { Mikrotik::addPpoeUser($client,$p,$c); } catch (Throwable $e) {}
+                            // End the running session so the customer reconnects on the new profile at once.
+                            // Without it the old session keeps the Suspended profile until their router reboots.
+                            try { Mikrotik::removePpoeActive($client,$c['username']); } catch (Throwable $e) {}
                         }
                     }
 
@@ -486,6 +626,16 @@ switch ($action) {
                 ->offset($paginator['startpoint'])
                 ->limit($paginator['limit'])->find_many();
         }
+
+        // Suggested new expiry for the Extend / Reactivate form: one more plan
+        // validity on top of the current expiry (or of now, if already past).
+        $extDefault = [];
+        foreach ($d as $row) {
+            $base = !empty($row['expiry']) ? max(time(), (int) strtotime($row['expiry'])) : time();
+            $extDefault[$row['id']] = date('Y-m-d\\TH:i', prepaid_plan_expiry_ts($row, $base));
+        }
+        $ui->assign('ext_default', $extDefault);
+        $ui->assign('now_ts', time());
 
         $ui->assign('d', $d);
         $ui->assign('_code', $code);
@@ -753,10 +903,10 @@ switch ($action) {
             if ($v1['type'] == 'Hotspot') {
                 if ($b) {
                     if(!$config['radius_mode']){
-                        $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
-                        if ($client) {
-                            try { Mikrotik::removeHotspotUser($client,$c['username']); } catch (Throwable $e) {}
-                            try { Mikrotik::addHotspotUser($client,$p,$c); } catch (Throwable $e) {}
+                        // REST first (the legacy add fails on RouterOS v7), legacy as fallback.
+                        $pushErr = Mikrotik::provisionHotspotUser($mikrotik, $p, $c);
+                        if ($pushErr !== null) {
+                            _log('Hotspot provisioning failed for ' . $c['username'] . ': ' . $pushErr, 'Admin', $admin['id']);
                         }
                     }
 
@@ -788,9 +938,10 @@ switch ($action) {
                     $t->save();
                 } else {
                     if(!$config['radius_mode']){
-                        $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
-                        if ($client) {
-                            try { Mikrotik::addHotspotUser($client,$p,$c); } catch (Throwable $e) {}
+                        // REST first (the legacy add fails on RouterOS v7), legacy as fallback.
+                        $pushErr = Mikrotik::provisionHotspotUser($mikrotik, $p, $c);
+                        if ($pushErr !== null) {
+                            _log('Hotspot provisioning failed for ' . $c['username'] . ': ' . $pushErr, 'Admin', $admin['id']);
                         }
                     }
 
@@ -826,6 +977,7 @@ switch ($action) {
                 $v1->status = "1";
                 $v1->user = $c['username'];
                 $v1->save();
+                prepaid_retire_voucher_login($v1);
 
                 Message::sendTelegram( "$admin[fullname] #Refill #Voucher #Hotspot for #u$c[username]\n".$p['name_plan'].
                 "\nCode: ".$code.
@@ -838,6 +990,9 @@ switch ($action) {
                         if ($client) {
                             try { Mikrotik::removePpoeUser($client,$c['username']); } catch (Throwable $e) {}
                             try { Mikrotik::addPpoeUser($client,$p,$c); } catch (Throwable $e) {}
+                            // End the running session so the customer reconnects on the new profile at once.
+                            // Without it the old session keeps the Suspended profile until their router reboots.
+                            try { Mikrotik::removePpoeActive($client,$c['username']); } catch (Throwable $e) {}
                         }
                     }
 
@@ -872,6 +1027,9 @@ switch ($action) {
                         $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
                         if ($client) {
                             try { Mikrotik::addPpoeUser($client,$p,$c); } catch (Throwable $e) {}
+                            // End the running session so the customer reconnects on the new profile at once.
+                            // Without it the old session keeps the Suspended profile until their router reboots.
+                            try { Mikrotik::removePpoeActive($client,$c['username']); } catch (Throwable $e) {}
                         }
                     }
 
@@ -946,6 +1104,190 @@ switch ($action) {
         } else {
             r2(U . 'prepaid/refill', 'e', $_L['Voucher_Not_Valid']);
         }
+        break;
+
+    case 'voucher-extend':
+        // Manually move a hotspot voucher's expiry, reviving it if it already
+        // expired or lost its router user. For vouchers used directly at the
+        // captive portal (login = the code itself).
+        $id    = (int) _post('id');
+        $newTs = prepaid_parse_expiry(_post('expiry'));
+        $v     = ORM::for_table('tbl_voucher')->find_one($id);
+        if (!$v) {
+            r2(U . 'prepaid/voucher', 'e', $_L['Data_Not_Found']);
+        }
+        $code = (string) $v['code'];
+        if ($v['type'] !== 'Hotspot') {
+            r2(U . 'prepaid/voucher', 'e', 'Only Hotspot vouchers can be extended here.');
+        }
+        if (!$newTs) {
+            r2(U . 'prepaid/voucher', 'e', "Voucher $code: enter a new expiry date/time in the future.");
+        }
+        $owner = (string) $v['user'];
+        if ($owner !== '' && $owner !== '0' && $owner !== $code) {
+            r2(U . 'prepaid/voucher', 'e', "Voucher $code was redeemed onto customer account $owner - extend that customer's plan instead (Reports > Trial Users, or Prepaid Users).");
+        }
+        $p = ORM::for_table('tbl_plans')->find_one($v['id_plan']);
+        if (!$p) {
+            r2(U . 'prepaid/voucher', 'e', "Voucher $code: its plan no longer exists.");
+        }
+        if (empty($config['radius_mode'])) {
+            // Re-create the router login only if it is gone; a live user keeps
+            // its session and counters.
+            $pushErr = Mikrotik::provisionHotspotUser(
+                Mikrotik::info($v['routers']), $p, ['username' => $code, 'password' => $code], true
+            );
+            if ($pushErr !== null) {
+                r2(U . 'prepaid/voucher', 'e', "Voucher $code NOT extended - router update failed: $pushErr");
+            }
+        }
+        if (empty($v['first_used_at'])) {
+            $v->first_used_at = date('Y-m-d H:i:s');
+        }
+        $v->expiry = date('Y-m-d H:i:s', $newTs);
+        $v->status = '1';
+        $v->user   = $code;
+        $v->save();
+        _log("Voucher $code extended to " . date('Y-m-d H:i', $newTs) . ' by ' . $admin['username'], 'Admin', $admin['id']);
+        r2(U . 'prepaid/voucher', 's', "Voucher $code is valid until " . date('Y-m-d H:i', $newTs) . '. The customer can log in with the same code.');
+        break;
+
+    case 'trial-convert':
+        // Free-trial user -> paid hotspot customer: one page to activate a
+        // plan, apply a voucher, or extend the validity.
+        $phone = (string) $routes['2'];
+        if (!preg_match('/^01[3-9][0-9]{8}$/', $phone)) {
+            r2(U . 'reports/trial-users', 'e', 'Invalid mobile number.');
+        }
+        $trial = ORM::for_table('tbl_hotspot_trials')->where('phone', $phone)->order_by_desc('id')->find_one();
+        if (!$trial) {
+            r2(U . 'reports/trial-users', 'e', 'No trial record for ' . $phone . '.');
+        }
+        list($c, $b) = prepaid_trial_account($phone);
+        $live = $b && $b['status'] == 'on' && strtotime($b['expiration'] . ' ' . $b['time']) > time();
+
+        $ui->assign('_title', 'Trial User - ' . $phone);
+        $ui->assign('phone', $phone);
+        $ui->assign('trial', $trial);
+        $ui->assign('trial_times', ORM::for_table('tbl_hotspot_trials')->where('phone', $phone)->count());
+        $ui->assign('c', $c);
+        $ui->assign('b', $b);
+        $ui->assign('live', $live);
+        $ui->assign('other_service', $b && $b['type'] !== 'Hotspot');
+        $ui->assign('new_password', substr($phone, -6));
+        $ui->assign('p', ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->find_many());
+        $extBase = $live ? strtotime($b['expiration'] . ' ' . $b['time']) : time();
+        $ui->assign('ext_default', date('Y-m-d\TH:i', strtotime('+1 day', $extBase)));
+        $ui->display('trial-convert.tpl');
+        break;
+
+    case 'trial-convert-post':
+        $phone = _post('phone');
+        $mode  = _post('mode');
+        $back  = U . 'prepaid/trial-convert/' . $phone;
+        if (!preg_match('/^01[3-9][0-9]{8}$/', $phone)) {
+            r2(U . 'reports/trial-users', 'e', 'Invalid mobile number.');
+        }
+        $trial = ORM::for_table('tbl_hotspot_trials')->where('phone', $phone)->order_by_desc('id')->find_one();
+        if (!$trial) {
+            r2(U . 'reports/trial-users', 'e', 'No trial record for ' . $phone . '.');
+        }
+        list($c, $b) = prepaid_trial_account($phone);
+        if ($b && $b['type'] !== 'Hotspot') {
+            r2($back, 'e', 'This number belongs to ' . $b['type'] . ' customer ' . $c['username'] . ' - manage that account from Customers instead.');
+        }
+
+        // Work out what is being activated before touching anything.
+        $voucher = null;
+        $plan    = null;
+        $expiry  = 0;
+        if ($mode === 'plan') {
+            $plan = ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->find_one((int) _post('plan'));
+            if (!$plan) {
+                r2($back, 'e', 'Select a hotspot plan.');
+            }
+            $custom = _post('expiry');
+            $expiry = ($custom !== '') ? prepaid_parse_expiry($custom) : prepaid_plan_expiry_ts($plan);
+            if (!$expiry) {
+                r2($back, 'e', 'The custom expiry must be a date/time in the future.');
+            }
+            $router = $plan['routers'];
+        } elseif ($mode === 'voucher') {
+            $code    = strtoupper(_post('code'));
+            $voucher = ORM::for_table('tbl_voucher')->where('code', $code)->where('type', 'Hotspot')->where('status', '0')->find_one();
+            if (!$voucher || !empty($voucher['first_used_at'])) {
+                r2($back, 'e', $_L['Voucher_Not_Valid'] . " ($code is unknown, not a hotspot voucher, or already used)");
+            }
+            $plan = ORM::for_table('tbl_plans')->find_one($voucher['id_plan']);
+            if (!$plan) {
+                r2($back, 'e', "Voucher $code: its plan no longer exists.");
+            }
+            $expiry = prepaid_plan_expiry_ts($plan);
+            $router = $voucher['routers'];
+        } elseif ($mode === 'extend') {
+            if (!$c || !$b) {
+                r2($back, 'e', 'This user has no plan to extend yet - activate a plan or apply a voucher first.');
+            }
+            $plan = ORM::for_table('tbl_plans')->find_one($b['plan_id']);
+            if (!$plan) {
+                r2($back, 'e', 'The current plan no longer exists - activate a new plan instead.');
+            }
+            $expiry = prepaid_parse_expiry(_post('expiry'));
+            if (!$expiry) {
+                r2($back, 'e', 'Enter a new expiry date/time in the future.');
+            }
+            $router = $b['routers'];
+        } else {
+            r2($back, 'e', 'Unknown action.');
+        }
+
+        // Create the billing account on first conversion - same credentials the
+        // captive-portal registration would issue (mobile number + last 6 digits).
+        $created = false;
+        if (!$c) {
+            $c = ORM::for_table('tbl_customers')->create();
+            $c->username    = $phone;
+            $c->password    = substr($phone, -6);
+            $c->fullname    = mb_substr((string) ($trial['name'] ?: $phone), 0, 45);
+            $c->phonenumber = $phone;
+            $c->email       = $phone . '@hotspot.local';
+            $c->address     = 'Converted from free trial' . (!empty($trial['mac']) ? ' - MAC ' . $trial['mac'] : '');
+            $c->created_at  = date('Y-m-d H:i:s');
+            $c->save();
+            $created = true;
+        }
+
+        // An extension of a plan that is still running must not disturb the
+        // live session; everything else gets a fresh router user (an expired
+        // one is left locked by the expiry cron).
+        $live = $b && $b['status'] == 'on' && strtotime($b['expiration'] . ' ' . $b['time']) > time();
+        $method = ($mode === 'voucher') ? 'voucher' : (($mode === 'extend') ? $b['method'] : 'admin');
+        $err = prepaid_activate_hotspot($c, $plan, $router, $method, $expiry, $mode !== 'extend', $mode === 'extend' && $live);
+        if ($err !== null) {
+            if ($created) {
+                $c->delete();
+            }
+            r2($back, 'e', 'Nothing was changed - router update failed: ' . $err);
+        }
+
+        if ($voucher) {
+            $voucher->status = '1';
+            $voucher->user   = $c['username'];
+            $voucher->save();
+            prepaid_retire_voucher_login($voucher);
+        }
+
+        $until = date('Y-m-d H:i', $expiry);
+        $what  = ($mode === 'extend') ? 'validity extended'
+               : (($mode === 'voucher') ? 'voucher ' . $voucher['code'] . ' applied (' . $plan['name_plan'] . ')'
+               : 'plan ' . $plan['name_plan'] . ' activated');
+        _log("Trial user $phone: $what until $until by " . $admin['username'], 'Admin', $admin['id']);
+        if ($mode !== 'extend') {
+            Message::sendTelegram("$admin[fullname] #TrialConvert #Hotspot for #u$c[username]\n" . $plan['name_plan'] .
+                "\nRouter: " . $router . "\nPrice: " . $plan['price'] . "\nUntil: " . $until);
+        }
+        $login = 'Portal login: ' . $c['username'] . ' / password ' . $c['password'] . '.';
+        r2($back, 's', ucfirst($what) . " - valid until $until. " . ($created ? 'Account created. ' : '') . $login);
         break;
 
     default:

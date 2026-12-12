@@ -18,9 +18,15 @@
  *   1. The first time a voucher's hotspot user shows real use (uptime > 0 or an
  *      active session), stamp tbl_voucher.first_used_at = now and
  *      tbl_voucher.expiry = now + plan validity.
- *   2. Once now >= expiry, remove the hotspot user from the router and kick any
- *      live session, and mark the voucher status = 'expired'. A second redemption
+ *   2. Once now >= expiry, mark the voucher status = 'expired', kick any live
+ *      session and remove the hotspot user from the router. A second redemption
  *      then fails (the router user is gone) — i.e. shows invalid.
+ *   3. A voucher that is in use and still valid but has no router user is
+ *      reported as MISSING_ON_ROUTER in the log line (the customer can't log in).
+ *
+ * An admin can move the expiry or revive a voucher from Prepaid > Vouchers
+ * (Extend / Reactivate), which rewrites tbl_voucher.expiry and re-creates the
+ * router user; this sweep then simply honours the new expiry.
  *
  * Only users whose name matches a Hotspot tbl_voucher.code are ever touched, so
  * phone-number hotspot customers, default-trial and admin are left alone.
@@ -47,7 +53,7 @@ if (!empty($cfg['timezone'])) {
 $now    = date('Y-m-d H:i:s');
 $nowTs  = time();
 $start  = microtime(true);
-$stamped = 0; $expired = 0; $errors = [];
+$stamped = 0; $expired = 0; $errors = []; $missing = [];
 $trialsUpdated = 0; $trialsClosed = 0;
 
 if (!empty($cfg['radius_mode'])) {
@@ -76,13 +82,15 @@ try {
     $iport  = explode(':', $rt['ip_address']);
     $client = new RouterOS\Client($iport[0], $rt['username'], $rt['password'], isset($iport[1]) ? $iport[1] : null);
 
-    // Active Hotspot vouchers we still manage (not already expired), with plan validity.
+    // Every Hotspot voucher with its plan validity. Already-expired ones are
+    // included only so a router user that survived a failed removal gets
+    // cleaned up on a later pass.
     $vouchers = [];
-    $sql = "SELECT v.id, v.code, v.first_used_at, v.expiry,
+    $sql = "SELECT v.id, v.code, v.status, v.first_used_at, v.expiry,
                    p.validity, p.validity_unit
             FROM tbl_voucher v
             LEFT JOIN tbl_plans p ON p.id = v.id_plan
-            WHERE v.type = 'Hotspot' AND (v.status IS NULL OR v.status <> 'expired')";
+            WHERE v.type = 'Hotspot'";
     foreach ($pdo->query($sql) as $row) {
         $vouchers[$row['code']] = $row;
     }
@@ -114,46 +122,80 @@ try {
         if ($u !== null && isset($vouchers[$u])) $activeById[$u] = $r->getProperty('.id');
     }
 
-    $stampStmt  = $pdo->prepare("UPDATE tbl_voucher SET first_used_at = :fu, expiry = :ex WHERE id = :id");
+    // First use also flips the voucher to Used (status '1') and records the code
+    // as the user, so the admin list is right without depending on someone
+    // opening it while the router user still exists.
+    $stampStmt  = $pdo->prepare(
+        "UPDATE tbl_voucher
+            SET first_used_at = :fu, expiry = :ex,
+                status = IF(status = '0', '1', status),
+                `user` = IF(`user` IS NULL OR `user` IN ('', '0'), :code, `user`)
+          WHERE id = :id"
+    );
     $expireStmt = $pdo->prepare("UPDATE tbl_voucher SET status = 'expired' WHERE id = :id");
 
-    foreach ($usersOnRouter as $code => $u) {
-        $v = $vouchers[$code];
-
-        // Has this voucher been used? uptime like "0s" means never connected.
-        $used = isset($activeById[$code])
-                || ($u['uptime'] !== null && $u['uptime'] !== '' && $u['uptime'] !== '0s')
-                || $u['bytes'] > 0;
-
-        // 1) Stamp first use + compute expiry.
-        if (empty($v['first_used_at']) && $used) {
-            $expiry = voucher_expiry_from($nowTs, $v['validity'], $v['validity_unit']);
-            $stampStmt->execute([':fu' => $now, ':ex' => $expiry, ':id' => $v['id']]);
-            $v['first_used_at'] = $now;
-            $v['expiry'] = $expiry;
-            $stamped++;
+    // Kick the live session (customer is dropped immediately) and remove the
+    // hotspot user (re-login fails as invalid).
+    $removeFromRouter = function ($code, $u) use ($client, $activeById, &$errors) {
+        if (isset($activeById[$code])) {
+            try {
+                $rm = new RouterOS\Request('/ip/hotspot/active/remove');
+                $rm->setArgument('numbers', $activeById[$code]);
+                $client->sendSync($rm);
+            } catch (Throwable $e) { $errors[] = "kick $code: " . $e->getMessage(); }
         }
-
-        // 2) Expire if past expiry.
-        if (!empty($v['expiry']) && strtotime($v['expiry']) <= $nowTs) {
-            // Kick live session first so the customer is dropped immediately.
-            if (isset($activeById[$code])) {
-                try {
-                    $rm = new RouterOS\Request('/ip/hotspot/active/remove');
-                    $rm->setArgument('numbers', $activeById[$code]);
-                    $client->sendSync($rm);
-                } catch (Throwable $e) { $errors[] = "kick $code: " . $e->getMessage(); }
-            }
-            // Remove the hotspot user so re-login fails (invalid).
+        if ($u !== null) {
             try {
                 $rm = new RouterOS\Request('/ip/hotspot/user/remove');
                 $rm->setArgument('numbers', $u['id']);
                 $client->sendSync($rm);
             } catch (Throwable $e) { $errors[] = "remove $code: " . $e->getMessage(); }
-
-            $expireStmt->execute([':id' => $v['id']]);
-            $expired++;
         }
+    };
+
+    // Walk every managed voucher (not just the ones still on the router): a
+    // voucher whose router user has vanished must still be expired in the DB,
+    // otherwise it shows "Not Use"/"Used" forever while the customer can't log in.
+    foreach ($vouchers as $code => $v) {
+        $u = isset($usersOnRouter[$code]) ? $usersOnRouter[$code] : null;
+        try {
+            // Already expired: nothing to do unless the router user is still
+            // there (an earlier removal failed) — then finish the job.
+            if ($v['status'] === 'expired') {
+                if ($u !== null || isset($activeById[$code])) {
+                    $removeFromRouter($code, $u);
+                }
+                continue;
+            }
+
+            // Has this voucher been used? uptime like "0s" means never connected.
+            $used = isset($activeById[$code])
+                    || ($u !== null && (
+                        ($u['uptime'] !== null && $u['uptime'] !== '' && $u['uptime'] !== '0s')
+                        || $u['bytes'] > 0));
+
+            // 1) Stamp first use + compute expiry.
+            if (empty($v['first_used_at']) && $used) {
+                $expiry = voucher_expiry_from($nowTs, $v['validity'], $v['validity_unit']);
+                $stampStmt->execute([':fu' => $now, ':ex' => $expiry, ':code' => $code, ':id' => $v['id']]);
+                $v['first_used_at'] = $now;
+                $v['expiry'] = $expiry;
+                $stamped++;
+            }
+
+            // 2) Expire if past expiry. The DB is updated first so a router
+            //    hiccup can never leave a spent voucher looking valid.
+            if (!empty($v['expiry']) && strtotime($v['expiry']) <= $nowTs) {
+                $expireStmt->execute([':id' => $v['id']]);
+                $expired++;
+                $removeFromRouter($code, $u);
+            } elseif (!empty($v['first_used_at']) && $u === null) {
+                // In use and still valid, but the router no longer has the user:
+                // the customer cannot log in. Surface it (fix from the voucher
+                // list: Extend / Reactivate re-creates the router user).
+                $missing[] = $code;
+            }
+        } catch (Throwable $e) { $errors[] = "voucher $code: " . $e->getMessage(); }
     }
 
     // -----------------------------------------------------------------
@@ -216,6 +258,7 @@ try {
     $ms = (int) ((microtime(true) - $start) * 1000);
     echo date('c') . " ok stamped=$stamped expired=$expired vouchers=" . count($vouchers)
        . " trial_upd=$trialsUpdated trial_closed=$trialsClosed"
+       . (count($missing) ? " MISSING_ON_ROUTER=" . implode(',', array_slice($missing, 0, 20)) : '')
        . (count($errors) ? " errs=" . implode(' | ', array_slice($errors, 0, 5)) : '')
        . " in {$ms}ms\n";
 } catch (Throwable $e) {
