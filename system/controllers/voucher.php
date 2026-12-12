@@ -132,6 +132,15 @@ switch ($action) {
                 $v1->status = "1";
                 $v1->user = $c['username'];
                 $v1->save();
+                // The code now lives on the customer's account: remove its own
+                // captive-portal login so the same voucher can't be used twice.
+                if (!$config['radius_mode']) {
+                    $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
+                    if ($client) {
+                        try { Mikrotik::removeHotspotActiveUser($client, $code); } catch (Throwable $e) {}
+                        try { Mikrotik::removeHotspotUser($client, $code); } catch (Throwable $e) {}
+                    }
+                }
                 // Telegram to Admin
                 Message::sendTelegram('#u' . $c['username'] . " Activate #Voucher #Hotspot\n" . $p['name_plan'] .
                     "\nCode: " . $code .

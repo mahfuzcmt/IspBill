@@ -17,6 +17,8 @@
                             <th class="text-right">Total Data</th>
                             <th class="text-right">Total Time</th>
                             <th>Last Used</th>
+                            <th>Paid Account</th>
+                            <th>Manage</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -35,10 +37,35 @@
                                         {else}{$g['total_minutes']}m{/if}
                                     </td>
                                     <td>{date($_c['date_format'], strtotime($g['last_used']))} {date('H:i', strtotime($g['last_used']))}</td>
+                                    {if isset($accounts[$g['phone']])}
+                                        {assign var=acc value=$accounts[$g['phone']]}
+                                        <td>
+                                            {if $acc['state'] eq 'active'}
+                                                <span class="label label-success">Paid</span>
+                                                <small>{$acc['plan']|escape} &middot; until {$acc['until']}</small>
+                                            {elseif $acc['state'] eq 'expired'}
+                                                <span class="label label-danger">Expired</span>
+                                                <small>{$acc['plan']|escape} &middot; {$acc['until']}</small>
+                                            {else}
+                                                <span class="label label-default">Registered, no plan</span>
+                                            {/if}
+                                        </td>
+                                        <td>
+                                            <a href="{$_url}prepaid/trial-convert/{$g['phone']|escape:'url'}"
+                                                class="btn btn-xs {if $acc['state'] eq 'active'}btn-default{else}btn-success{/if}">
+                                                {if $acc['state'] eq 'noplan'}Convert to Paid{else}Extend / Recharge{/if}</a>
+                                        </td>
+                                    {else}
+                                        <td><span class="label label-warning">Trial only</span></td>
+                                        <td>
+                                            <a href="{$_url}prepaid/trial-convert/{$g['phone']|escape:'url'}"
+                                                class="btn btn-xs btn-success">Convert to Paid</a>
+                                        </td>
+                                    {/if}
                                 </tr>
                             {/foreach}
                         {else}
-                            <tr><td colspan="6" class="text-center text-muted">No trial usage recorded yet.</td></tr>
+                            <tr><td colspan="8" class="text-center text-muted">No trial usage recorded yet.</td></tr>
                         {/if}
                     </tbody>
                 </table>
