@@ -303,6 +303,31 @@ if (empty($config['schema_hotspot_trials_v1'])) {
     $config['schema_hotspot_trials_v1'] = '1';
 }
 
+// Per-device notices for the captive portal: a message shown on the hotspot
+// login page to one device, matched by MAC (see api/hotspot-notice).
+if (empty($config['schema_hotspot_notices_v1'])) {
+    $db = ORM::get_db();
+    $db->exec("CREATE TABLE IF NOT EXISTS `tbl_hotspot_notices` (
+        `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        `mac` VARCHAR(17) NOT NULL,
+        `message` TEXT NOT NULL,
+        `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+        `note` VARCHAR(255) DEFAULT NULL,
+        `created_at` DATETIME NOT NULL,
+        `seen_count` INT UNSIGNED NOT NULL DEFAULT 0,
+        `last_seen_at` DATETIME NULL DEFAULT NULL,
+        UNIQUE KEY `uniq_mac` (`mac`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $flag = ORM::for_table('tbl_appconfig')->where('setting','schema_hotspot_notices_v1')->find_one();
+    if (!$flag) {
+        $flag = ORM::for_table('tbl_appconfig')->create();
+        $flag->setting = 'schema_hotspot_notices_v1';
+    }
+    $flag->value = '1';
+    $flag->save();
+    $config['schema_hotspot_notices_v1'] = '1';
+}
+
 date_default_timezone_set($config['timezone']);
 $_c = $config;
 

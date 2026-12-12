@@ -35,6 +35,10 @@ switch ($action) {
         hotspot_trial_info();
         break;
 
+    case 'hotspot-notice':
+        hotspot_notice();
+        break;
+
     default:
         json_response(false, 'Invalid API endpoint');
 }
@@ -60,6 +64,33 @@ function hotspot_trial_info() {
     $label = ($min % 60 === 0) ? ($toBn($min / 60) . ' ঘন্টা') : ($toBn($min) . ' মিনিট');
 
     json_response(true, $label, ['minutes' => $min, 'label' => $label]);
+}
+
+/**
+ * Per-device notice for the captive portal. login.html passes the client MAC
+ * (substituted by the router); if an enabled notice exists for it, the message
+ * is returned and shown at the top of the login page. Every hit is counted so
+ * the admin can tell whether the device has actually seen it.
+ */
+function hotspot_notice() {
+    $mac = strtoupper(str_replace('-', ':', trim($_REQUEST['mac'] ?? '')));
+    if (!preg_match('/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/', $mac)) {
+        json_response(false, '');
+        return;
+    }
+    try {
+        $n = ORM::for_table('tbl_hotspot_notices')->where('mac', $mac)->where('enabled', 1)->find_one();
+        if (!$n) {
+            json_response(false, '');
+            return;
+        }
+        $n->seen_count   = (int) $n['seen_count'] + 1;
+        $n->last_seen_at = date('Y-m-d H:i:s');
+        $n->save();
+        json_response(true, (string) $n['message']);
+    } catch (Throwable $e) {
+        json_response(false, '');
+    }
 }
 
 /**
