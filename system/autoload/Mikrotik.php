@@ -143,17 +143,48 @@ class Mikrotik
         return [null, null, $msg];
     }
 
+    /**
+     * Run by the router on every hotspot login of a single-device plan: drop the
+     * account's other sessions and their remembered-device cookies, so the
+     * newest login wins instead of being refused with "no more sessions are
+     * allowed" while a stale session (old MAC, other device) still holds the
+     * slot. The cookies must go too, or the displaced device would silently log
+     * back in and the two devices would keep kicking each other.
+     */
+    const HOTSPOT_TAKEOVER_SCRIPT = ':local u $user; :local m $"mac-address"; '
+        . ':foreach c in=[/ip hotspot cookie find where user=$u and mac-address!=$m] do={ /ip hotspot cookie remove $c }; '
+        . ':foreach s in=[/ip hotspot active find where user=$u and mac-address!=$m] do={ /ip hotspot active remove $s }';
+
+    /**
+     * Router settings for a plan's device limit: [shared-users, on-login].
+     * A one-device plan is stored on the router as shared-users=2 plus the
+     * takeover script: the second slot exists only so the new login is accepted,
+     * and the script then removes the old one. Multi-device plans keep their
+     * limit and get no script.
+     */
+    public static function hotspotSessionSettings($sharedusers)
+    {
+        $n = (int) $sharedusers;
+        if ($n <= 1) {
+            return [2, self::HOTSPOT_TAKEOVER_SCRIPT];
+        }
+        return [$n, ''];
+    }
+
     public static function addHotspotPlan($client, $name, $sharedusers, $rate){
+        list($shared, $onLogin) = self::hotspotSessionSettings($sharedusers);
         $addRequest = new RouterOS\Request('/ip/hotspot/user/profile/add');
         $client->sendSync(
             $addRequest
                 ->setArgument('name', $name)
-                ->setArgument('shared-users', $sharedusers)
+                ->setArgument('shared-users', $shared)
+                ->setArgument('on-login', $onLogin)
                 ->setArgument('rate-limit', $rate)
         );
     }
 
     public static function setHotspotPlan($client, $name, $sharedusers, $rate){
+        list($shared, $onLogin) = self::hotspotSessionSettings($sharedusers);
         $printRequest = new RouterOS\Request(
             '/ip hotspot user profile print .proplist=name',
             RouterOS\Query::where('name', $name)
@@ -164,7 +195,8 @@ class Mikrotik
         $client(
             $setRequest
                 ->setArgument('numbers', $profileName)
-                ->setArgument('shared-users', $sharedusers)
+                ->setArgument('shared-users', $shared)
+                ->setArgument('on-login', $onLogin)
                 ->setArgument('rate-limit', $rate)
         );
     }
