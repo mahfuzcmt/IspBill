@@ -18,6 +18,7 @@ body{font-family:'Noto Sans Bengali','Hind Siliguri',sans-serif;background:linea
 .tab.active{background:#fff;color:#667eea;border-bottom-color:#667eea}
 .tab-content{display:none;padding:20px}
 .tab-content.active{display:block}
+.notice{display:none;background:#fff3cd;color:#7a4b00;padding:12px;margin:12px 15px;border-radius:8px;font-size:15px;font-weight:bold;line-height:1.5;border-left:5px solid #e17055;text-align:center}
 .err{background:#ffe6e6;color:#d63031;padding:10px;border-radius:8px;margin-bottom:15px;font-size:13px;border-left:4px solid #d63031}
 .success{background:#d4edda;color:#155724;padding:10px;border-radius:8px;margin-bottom:15px;font-size:13px;border-left:4px solid #28a745}
 .field{margin-bottom:14px}
@@ -67,6 +68,9 @@ body{font-family:'Noto Sans Bengali','Hind Siliguri',sans-serif;background:linea
 <h1>AHAD WiFi Zone</h1>
 <p>ইন্টারনেট সেবায় স্বাগতম</p>
 </div>
+
+<!-- Per-device notice from the billing server (api/hotspot-notice), filled by JS -->
+<div id="device-notice" class="notice"></div>
 
 <div class="tabs">
 <div class="tab active" onclick="showTab('login')">সাইন ইন</div>
@@ -277,6 +281,28 @@ document.querySelector('#voucher form').onsubmit = function() {
                 for (var i = 0; i < spans.length; i++) spans[i].textContent = label;
             }
         } catch (e) { /* keep the static default */ }
+    };
+    xhr.send();
+})();
+
+// Per-device notice: ask the billing server whether the admin has left a message
+// for this device (matched by MAC) and show it above the tabs. Best-effort: on
+// any failure nothing is shown.
+(function() {
+    var mac = '$(mac)';
+    if (!/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac)) return;
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', 'http://isp.sodaionline.com:8081/index.php?_route=api/hotspot-notice&mac=' + encodeURIComponent(mac), true);
+    xhr.timeout = 5000;
+    xhr.onload = function() {
+        try {
+            var res = JSON.parse(xhr.responseText);
+            if (res && res.success && res.message) {
+                var box = document.getElementById('device-notice');
+                box.textContent = res.message;
+                box.style.display = 'block';
+            }
+        } catch (e) { /* no notice */ }
     };
     xhr.send();
 })();
