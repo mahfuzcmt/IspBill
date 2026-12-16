@@ -10,6 +10,56 @@ use PEAR2\Net\RouterOS;
 class Package
 {
     /**
+     * Expiry for a recharge of $plan, given the customer's current
+     * tbl_user_recharges row ($current; falsy on a first purchase).
+     *
+     * PPPoE subscriptions keep a fixed billing cycle: the new expiry counts from
+     * the previous expiry, not from the payment date, so paying early or late
+     * never moves it. If whole cycles were missed, the date rolls forward along
+     * the same cycle to the first expiry still in the future.
+     *
+     * Hotspot passes, Hrs/Mins plans and first purchases count from now.
+     *
+     * @return array [expiration 'Y-m-d', time 'H:i:s']
+     */
+    public static function nextExpiry($plan, $current = null)
+    {
+        $now = time();
+        $units = ['Months' => 'month', 'Days' => 'day', 'Hrs' => 'hour', 'Mins' => 'minute'];
+        $validityUnit = $plan ? $plan['validity_unit'] : '';
+        $unit = isset($units[$validityUnit]) ? $units[$validityUnit] : 'day';
+        $n = $plan ? max(1, (int) $plan['validity']) : 1;
+
+        $anchor = 0;
+        if ($plan && $current
+            && ($unit === 'month' || $unit === 'day')
+            && strcasecmp((string) $plan['type'], 'PPPOE') === 0
+            && strcasecmp((string) $current['type'], 'PPPOE') === 0
+        ) {
+            $anchor = (int) strtotime($current['expiration'] . ' ' . $current['time']);
+        }
+        if ($anchor <= 0) {
+            $ts = strtotime("+$n $unit", $now);
+            return [date('Y-m-d', $ts), date('H:i:s', $ts)];
+        }
+
+        $cycle = 0;
+        do {
+            $cycle += $n;
+            if ($unit === 'month') {
+                // Clamp to the month's last day: 31 Jan + 1 month is 28 Feb, not 3 Mar.
+                $first = strtotime(date('Y-m-01 H:i:s', $anchor) . " +$cycle month");
+                $day = min((int) date('j', $anchor), (int) date('t', $first));
+                $ts = strtotime('+' . ($day - 1) . ' day', $first);
+            } else {
+                $ts = strtotime("+$cycle day", $anchor);
+            }
+        } while ($ts <= $now);
+
+        return [date('Y-m-d', $ts), date('H:i:s', $ts)];
+    }
+
+    /**
      * @param int   $id_customer String user identifier
      * @param string $router_name router name for this package
      * @param int   $plan_id plan id for this package
@@ -33,19 +83,7 @@ class Package
         $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $id_customer)->find_one();
 
         $mikrotik = Mikrotik::info($router_name);
-        if ($p['validity_unit'] == 'Months') {
-            $date_exp = date("Y-m-d", strtotime('+' . $p['validity'] . ' month'));
-        } else if ($p['validity_unit'] == 'Days') {
-            $date_exp = date("Y-m-d", strtotime('+' . $p['validity'] . ' day'));
-        } else if ($p['validity_unit'] == 'Hrs') {
-            $datetime = explode(' ', date("Y-m-d H:i:s", strtotime('+' . $p['validity'] . ' hour')));
-            $date_exp = $datetime[0];
-            $time = $datetime[1];
-        } else if ($p['validity_unit'] == 'Mins') {
-            $datetime = explode(' ', date("Y-m-d H:i:s", strtotime('+' . $p['validity'] . ' minute')));
-            $date_exp = $datetime[0];
-            $time = $datetime[1];
-        }
+        list($date_exp, $time) = Package::nextExpiry($p, $b);
 
         if ($p['type'] == 'Hotspot') {
             if ($b) {
