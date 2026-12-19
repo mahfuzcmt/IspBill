@@ -52,6 +52,12 @@ services:
       - ./overrides/ui/ui/reports-trial.tpl:/var/www/html/ui/ui/reports-trial.tpl:ro
       # Trial user -> paid conversion page + voucher Extend / Reactivate
       - ./overrides/ui/ui/trial-convert.tpl:/var/www/html/ui/ui/trial-convert.tpl:ro
+      # Wallet payments: SMS matching, customer TrxID page, admin Payments page
+      - ./overrides/system/autoload/ManualPayment.php:/var/www/html/system/autoload/ManualPayment.php:ro
+      - ./overrides/system/controllers/pay.php:/var/www/html/system/controllers/pay.php:ro
+      - ./overrides/system/controllers/payments.php:/var/www/html/system/controllers/payments.php:ro
+      - ./overrides/ui/ui/pay.tpl:/var/www/html/ui/ui/pay.tpl:ro
+      - ./overrides/ui/ui/payments.tpl:/var/www/html/ui/ui/payments.tpl:ro
       - ./overrides/ui/ui/voucher.tpl:/var/www/html/ui/ui/voucher.tpl:ro
       - ./overrides/ui/ui/recharge.tpl:/var/www/html/ui/ui/recharge.tpl:ro
       - ./overrides/ui/ui/recharge-user.tpl:/var/www/html/ui/ui/recharge-user.tpl:ro

@@ -43,6 +43,10 @@ switch ($action) {
         hotspot_voucher();
         break;
 
+    case 'payment-sms':
+        payment_sms();
+        break;
+
     default:
         json_response(false, 'Invalid API endpoint');
 }
@@ -95,6 +99,42 @@ function hotspot_notice() {
     } catch (Throwable $e) {
         json_response(false, '');
     }
+}
+
+/**
+ * Wallet SMS forwarded from the owner's phone. Protected by the secret token
+ * in the address (Payments page). Accepts form fields or a JSON body; the SMS
+ * text may arrive as message / text / body / msg and the sender as from /
+ * sender / number, since forwarder apps name them differently.
+ */
+function payment_sms() {
+    global $config;
+    $in = $_POST + $_GET;
+    $json = json_decode((string) file_get_contents('php://input'), true);
+    if (is_array($json)) {
+        $in += $json;
+    }
+    $token = (string) ($in['token'] ?? '');
+    if (empty($config['payment_sms_token']) || !hash_equals((string) $config['payment_sms_token'], $token)) {
+        http_response_code(403);
+        json_response(false, 'forbidden');
+    }
+    $text = '';
+    foreach (['message', 'text', 'body', 'msg', 'content'] as $k) {
+        if (!empty($in[$k]) && is_string($in[$k])) { $text = $in[$k]; break; }
+    }
+    $from = '';
+    foreach (['from', 'sender', 'number', 'address'] as $k) {
+        if (!empty($in[$k]) && is_string($in[$k])) { $from = $in[$k]; break; }
+    }
+    try {
+        $state = ManualPayment::ingestSms($from, $text);
+    } catch (Throwable $e) {
+        _log('Payment SMS error: ' . $e->getMessage());
+        http_response_code(500);
+        json_response(false, 'error');
+    }
+    json_response(true, $state);
 }
 
 /**
