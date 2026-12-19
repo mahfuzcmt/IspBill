@@ -564,13 +564,15 @@ switch ($action) {
         }
 
         // ---- Update recharge row if a plan is in play ----
-        // On status off→on with no admin-supplied date, auto-extend expiration by 30 days
-        // (renew). Base the extension on max(today, oldExp) so adding days to an already-
-        // future exp doesn't shorten it; suspending then resuming the same day adds 30d.
+        // On status off→on with no admin-supplied date, renew. PPPoE keeps its billing
+        // cycle (counted from the old expiry, see Package::nextExpiry); Hotspot extends
+        // 30 days from max(today, oldExp).
         if ($plan) {
             $isResume = ($oldStatus === 'off' && $newStatus === 'on');
             if ($newExp === '') {
-                if ($isResume) {
+                if ($isResume && $r && $service === 'PPPoE') {
+                    list($newExp) = Package::nextExpiry($plan, $r);
+                } elseif ($isResume) {
                     $base = max(strtotime(date('Y-m-d')), strtotime($oldExp ?: 'today'));
                     $newExp = date('Y-m-d', strtotime('+30 days', $base));
                 } else {
@@ -1243,10 +1245,15 @@ switch ($action) {
         $newPlan = ORM::for_table('tbl_plans')->find_one($newPlanId);
         if (!$newPlan) { r2(U . 'customers/billing/' . $id, 'e', 'Invalid plan selected'); }
 
-        // Validate expiration. Allow blank: on off→on (resume), auto-extend by 30 days.
+        // Validate expiration. Allow blank: on off→on (resume), renew automatically.
+        // PPPoE keeps its billing cycle (see Package::nextExpiry).
         if ($newExpiration === '' && $r && $r['status'] === 'off' && $newStatus === 'on') {
-            $base = max(strtotime(date('Y-m-d')), strtotime($r['expiration'] ?: 'today'));
-            $newExpiration = date('Y-m-d', strtotime('+30 days', $base));
+            if ($newPlan['type'] !== 'Hotspot') {
+                list($newExpiration) = Package::nextExpiry($newPlan, $r);
+            } else {
+                $base = max(strtotime(date('Y-m-d')), strtotime($r['expiration'] ?: 'today'));
+                $newExpiration = date('Y-m-d', strtotime('+30 days', $base));
+            }
         }
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $newExpiration)) {
             r2(U . 'customers/billing/' . $id, 'e', 'Invalid expiration date (need YYYY-MM-DD)');
