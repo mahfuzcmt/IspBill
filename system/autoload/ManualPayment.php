@@ -365,10 +365,33 @@ class ManualPayment
         $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->order_by_desc('id')->find_one();
         $router = ($b && $b['routers'] !== '') ? $b['routers'] : $plan['routers'];
         $label = isset(self::$providers[$row['provider']]) ? self::$providers[$row['provider']] : 'Wallet';
+
+        // Hotspot time already paid for is kept: a recharge normally counts
+        // from now, which would throw away e.g. 29 days of a 30-Days plan when
+        // the customer sends 10 Tk for one more day.
+        $carry = 0;
+        if ($plan['type'] === 'Hotspot' && $b && $b['type'] === 'Hotspot' && $b['status'] === 'on') {
+            $carry = max(0, strtotime($b['expiration'] . ' ' . $b['time']) - time());
+        }
         try {
             $ok = Package::rechargeUser($customer['id'], $router, $plan['id'], $label, 'TrxID ' . $row['trxid']);
         } catch (Throwable $e) {
             $ok = false;
+        }
+        if ($ok && $carry > 0) {
+            $nb = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->order_by_desc('id')->find_one();
+            if ($nb) {
+                $until = strtotime($nb['expiration'] . ' ' . $nb['time']) + $carry;
+                $nb->expiration = date('Y-m-d', $until);
+                $nb->time       = date('H:i:s', $until);
+                $nb->save();
+                $tx = ORM::for_table('tbl_transactions')->where('username', $customer['username'])->order_by_desc('id')->find_one();
+                if ($tx) {
+                    $tx->expiration = date('Y-m-d', $until);
+                    $tx->time       = date('H:i:s', $until);
+                    $tx->save();
+                }
+            }
         }
         if (!$ok) {
             ORM::get_db()->prepare(
