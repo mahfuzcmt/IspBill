@@ -71,7 +71,35 @@ function hotspot_trial_info() {
     };
     $label = ($min % 60 === 0) ? ($toBn($min / 60) . ' ঘন্টা') : ($toBn($min) . ' মিনিট');
 
-    json_response(true, $label, ['minutes' => $min, 'label' => $label]);
+    // Also what the "recharge" card on the portal shows, so prices and pay-to
+    // numbers follow the admin settings without re-uploading the page.
+    $units = ['Mins' => 'মিনিট', 'Hrs' => 'ঘন্টা', 'Days' => 'দিন', 'Months' => 'মাস'];
+    $plans = [];
+    foreach (ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->find_many() as $p) {
+        if ((float) $p['price'] <= 0) continue;
+        $plans[] = [
+            'amount' => (float) $p['price'],
+            'price'  => $toBn($p['price']) . ' টাকা',
+            'label'  => $toBn($p['validity']) . ' ' . ($units[$p['validity_unit']] ?? 'দিন'),
+        ];
+    }
+    usort($plans, function ($a, $b) { return $a['amount'] <=> $b['amount']; });
+    $methods = [];
+    $custom  = false;
+    foreach (ManualPayment::methods($config) as $m) {
+        $methods[] = ['label' => $m['label'], 'number' => $m['number']];
+        if (!empty($config['pay_number_' . $m['key']])) $custom = true;
+    }
+
+    json_response(true, $label, [
+        'minutes' => $min,
+        'label'   => $label,
+        'enabled' => (($config['hotspot_trial_enabled'] ?? '1') === '1'),
+        'plans'   => $plans,
+        'methods' => $methods,
+        // false = no wallet numbers entered yet; the single legacy number is shown
+        'methods_named' => $custom,
+    ]);
 }
 
 /**

@@ -15,7 +15,7 @@ body{font-family:'Noto Sans Bengali','Hind Siliguri',sans-serif;background:linea
 .head p{color:rgba(255,255,255,0.8);font-size:13px}
 .tabs{display:flex;background:#f0f0f0}
 .tab{flex:1;padding:10px 5px;text-align:center;cursor:pointer;font-weight:600;color:#666;border-bottom:3px solid transparent;transition:all 0.3s;font-size:13px}
-.tab.active{background:#fff;color:#667eea;border-bottom-color:#667eea}
+.tab.active{background:#fff;color:#4338ca;border-bottom-color:#4338ca}
 .tab-content{display:none;padding:20px}
 .tab-content.active{display:block}
 .notice{display:none;background:#fff3cd;color:#7a4b00;padding:12px;margin:12px 15px;border-radius:8px;font-size:15px;font-weight:bold;line-height:1.5;border-left:5px solid #e17055;text-align:center}
@@ -25,10 +25,27 @@ body{font-family:'Noto Sans Bengali','Hind Siliguri',sans-serif;background:linea
 .field label{display:block;font-weight:600;margin-bottom:6px;color:#2d3436;font-size:13px}
 .field input{width:100%;padding:12px 14px;border:2px solid #e0e0e0;border-radius:10px;font-size:15px;transition:all 0.3s}
 .field input:focus{outline:none;border-color:#667eea;box-shadow:0 0 0 3px rgba(102,126,234,0.1)}
-.btn{width:100%;padding:14px;background:linear-gradient(135deg,#00b894 0%,#00cec9 100%);color:#fff;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer}
+.btn{width:100%;padding:14px;background:#0a7d62;color:#fff;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer}
 .btn:hover{opacity:0.9}
 .btn:disabled{opacity:0.6;cursor:not-allowed}
-.btn-voucher{background:linear-gradient(135deg,#667eea 0%,#764ba2 100%)}
+.btn-voucher{background:#4338ca}
+.rc{background:#fff7e6;border:2px solid #e8900a;border-radius:12px;padding:16px;margin-bottom:15px}
+.rc h3{color:#7a3e00;font-size:18px;text-align:center;margin:0}
+.rc-sub{color:#7a3e00;font-size:13px;text-align:center;margin:4px 0 12px}
+.rc-plans{display:flex;gap:8px;margin-bottom:12px}
+.rc-plan{flex:1;background:#fff;border:1px solid #f0c987;border-radius:10px;padding:8px 4px;text-align:center;min-width:0}
+.rc-plan b{display:block;font-size:18px;color:#b45309}
+.rc-plan span{font-size:13px;color:#4b5563}
+.rc-steps{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px}
+.rc-step{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5;color:#1f2937;margin-bottom:10px}
+.rc-step:last-child{margin-bottom:0}
+.rc-step i{flex:none;width:24px;height:24px;border-radius:12px;background:#b45309;color:#fff;font-size:14px;font-weight:700;font-style:normal;text-align:center;line-height:24px}
+.rc-num{display:block;font-size:22px;font-weight:700;color:#b91c1c;letter-spacing:1px}
+.rc-num small{font-size:13px;color:#4b5563;letter-spacing:0;font-weight:600}
+.rc-btns{display:flex;gap:8px}
+.rc-btns .btn,.rc-btns a{flex:1;min-height:46px;padding:8px 6px;font-size:14px;border-radius:10px;font-weight:600}
+.rc-btns a{display:flex;align-items:center;justify-content:center;text-align:center;background:#fff;color:#4338ca;border:2px solid #4338ca;text-decoration:none}
+.rc-foot{font-size:12px;color:#6b4a1f;text-align:center;margin:10px 0 0}
 .btn-register{background:linear-gradient(135deg,#e17055 0%,#d63031 100%)}
 .btn-trial{background:linear-gradient(135deg,#f39c12 0%,#e67e22 100%);margin-top:10px}
 .trial-box{background:#fff3cd;border:2px solid #f39c12;border-radius:10px;padding:15px;margin-bottom:15px;text-align:center}
@@ -46,6 +63,7 @@ body{font-family:'Noto Sans Bengali','Hind Siliguri',sans-serif;background:linea
 .divider::before,.divider::after{content:"";position:absolute;top:50%;width:40%;height:1px;background:#ddd}
 .divider::before{left:0}
 .divider::after{right:0}
+.divider.long::before,.divider.long::after{width:16%}
 .info-box{background:#f8f9fa;border-radius:10px;padding:15px;margin-top:15px}
 .info-box h3{color:#2d3436;font-size:14px;margin-bottom:10px}
 .info-box ul{list-style:none;font-size:12px;color:#636e72;padding-left:0}
@@ -80,7 +98,7 @@ body{font-family:'Noto Sans Bengali','Hind Siliguri',sans-serif;background:linea
 
 <!-- Login Tab -->
 <div id="login" class="tab-content active">
-$(if error)<div class="err">$(error)</div>$(endif)
+$(if error)<div class="err js-rerr">$(error)</div>$(endif)
 
 <!-- Free Trial Section (only shown when the client is still trial-eligible) -->
 $(if trial == 'yes')
@@ -110,19 +128,32 @@ $(if trial == 'yes')
 </div>
 <div class="divider">অথবা লগইন করুন</div>
 $(else)
-<!-- Trial quota used up for this device today (trial != yes) -> point to voucher sales -->
-<div class="notice-box">
-<h3>আপনার আজকের ফ্রি ট্রায়াল (<span class="js-trial-dur">১০ মিনিট</span>) শেষ</h3>
-<p>ইন্টারনেট চালিয়ে যেতে আমাদের নির্ধারিত দোকান থেকে ভাউচার কিনুন:</p>
-<ul>
-<li>বাবুল স্টোর, নলডাঙ্গা পুলিশ ক্যাম্পের পাশে</li>
-<li>শিমুল হার্ডওয়্যার, ধান হাটা, নলডাঙ্গা বাজার</li>
-<li>আহাদ টেলিকম, আলিফ সুপার মার্কেট</li>
-</ul>
-<button type="button" class="btn btn-voucher" onclick="showTab('voucher')">ভাউচার রিডিম করুন</button>
-<p class="small" style="margin-top:8px">আগামীকাল এই ডিভাইসে আবার <span class="js-trial-dur">১০ মিনিট</span> ফ্রি পাবেন</p>
+<!-- No free trial for this device: either the trial is switched off, or today's
+     quota is used up (the router reports both as trial != yes). Ask to recharge.
+     Prices and pay-to numbers below are the defaults; the script refreshes them
+     from the billing server (api/hotspot-trial-info). -->
+<div class="rc">
+<h3>ইন্টারনেট চালু করতে রিচার্জ করুন</h3>
+<p class="rc-sub" id="rc-sub">মাত্র ১০ টাকায় সারাদিন ইন্টারনেট</p>
+<div class="rc-plans" id="rc-plans">
+<div class="rc-plan"><b>১০ টাকা</b><span>১ দিন</span></div>
+<div class="rc-plan"><b>১০০ টাকা</b><span>১৫ দিন</span></div>
+<div class="rc-plan"><b>১৫০ টাকা</b><span>৩০ দিন</span></div>
 </div>
-<div class="divider">অথবা লগইন করুন</div>
+<div class="rc-steps">
+<div class="rc-step"><i>১</i><div>বিকাশ / নগদ থেকে <b>Send Money</b> করুন
+<span id="rc-methods"><span class="rc-num">01975585960</span></span></div></div>
+<div class="rc-step"><i>২</i><div><b>Reference</b>-এ আপনার মোবাইল নম্বর লিখুন</div></div>
+<div class="rc-step"><i>৩</i><div>১-২ মিনিট পর নিচে মোবাইল নম্বর ও পাসওয়ার্ড (নম্বরের শেষ ৬ সংখ্যা) দিয়ে সংযোগ করুন</div></div>
+</div>
+<div class="rc-btns">
+<button type="button" class="btn btn-voucher" onclick="showTab('voucher')">ভাউচার রিডিম করুন</button>
+<a href="http://isp.sodaionline.com:8081/index.php?_route=pay">টাকা পাঠিয়েছি, TrxID দিন</a>
+</div>
+<p class="rc-foot">দোকান থেকে নগদ টাকায় ভাউচারও কিনতে পারেন</p>
+<p class="rc-foot" id="trial-used-note" style="display:none">আজকের ফ্রি ট্রায়াল শেষ। আগামীকাল এই ডিভাইসে আবার <span class="js-trial-dur">১০ মিনিট</span> ফ্রি পাবেন।</p>
+</div>
+<div class="divider long">রিচার্জ করা আছে? লগইন করুন</div>
 $(endif)
 
 <div id="login-ok" class="success" style="display:none"></div>
@@ -192,6 +223,7 @@ $(endif)
 <h3>ইন্টারনেট এখনো চালু হয়নি</h3>
 <p>চালু করতে নিচের যেকোনো একটি করুন:</p>
 <ul>
+<li>বিকাশ / নগদে <span class="js-pay-number">01975585960</span> নম্বরে Send Money করুন, Reference-এ এই মোবাইল নম্বর দিন (১০ টাকা = ১ দিন)</li>
 <li>দোকান থেকে ভাউচার কিনে "ভাউচার" ট্যাবে রিডিম করুন</li>
 <li>অথবা দোকানে এই মোবাইল নম্বরে প্যাকেজ রিচার্জ করুন, তারপর এই নম্বর ও পাসওয়ার্ড দিয়ে সাইন ইন করুন</li>
 </ul>
@@ -204,7 +236,7 @@ $(endif)
 
 <!-- Voucher Tab -->
 <div id="voucher" class="tab-content">
-$(if error)<div class="err">$(error)</div>$(endif)
+$(if error)<div class="err js-rerr">$(error)</div>$(endif)
 <div id="voucher-msg" class="err" style="display:none"></div>
 <form name="voucher" action="$(link-login-only)" method="post" autocomplete="off">
 <input type="hidden" name="dst" value="$(link-orig)">
@@ -318,22 +350,77 @@ document.querySelector('#voucher form').onsubmit = function() {
 // statically by the router and can't read app config, so we fetch the configured
 // label on load and fill every .js-trial-dur span. Best-effort: if the billing
 // server is unreachable, the static "১০ মিনিট" default already in the markup stays.
+// The same call refreshes the recharge card: plan prices, pay-to numbers, and
+// whether to mention tomorrow's trial (only when the trial is actually on).
+function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+}
 (function() {
     var spans = document.getElementsByClassName('js-trial-dur');
-    if (!spans.length) return;
     var xhr = new XMLHttpRequest();
     xhr.open('GET', 'http://isp.sodaionline.com:8081/index.php?_route=api/hotspot-trial-info', true);
     xhr.timeout = 4000;
     xhr.onload = function() {
         try {
             var res = JSON.parse(xhr.responseText);
-            var label = res && res.data && res.data.label;
-            if (label) {
-                for (var i = 0; i < spans.length; i++) spans[i].textContent = label;
+            var d = (res && res.data) || {};
+            if (d.label) {
+                for (var i = 0; i < spans.length; i++) spans[i].textContent = d.label;
             }
-        } catch (e) { /* keep the static default */ }
+            var note = document.getElementById('trial-used-note');
+            if (note && d.enabled === true) note.style.display = 'block';
+
+            var plans = document.getElementById('rc-plans');
+            if (plans && d.plans && d.plans.length) {
+                plans.innerHTML = '';
+                for (var j = 0; j < d.plans.length && j < 4; j++) {
+                    var tile = el('div', 'rc-plan');
+                    tile.appendChild(el('b', '', d.plans[j].price));
+                    tile.appendChild(el('span', '', d.plans[j].label));
+                    plans.appendChild(tile);
+                }
+                var sub = document.getElementById('rc-sub');
+                if (sub && d.plans[0].amount !== 10) sub.textContent = 'মাত্র ' + d.plans[0].price + ' থেকে শুরু';
+            }
+            if (d.methods && d.methods.length) {
+                var nums = document.getElementsByClassName('js-pay-number');
+                for (var k = 0; k < nums.length; k++) nums[k].textContent = d.methods[0].number;
+                var box = document.getElementById('rc-methods');
+                if (box) {
+                    box.innerHTML = '';
+                    for (var m = 0; m < d.methods.length; m++) {
+                        var line = el('span', 'rc-num', d.methods[m].number);
+                        if (d.methods_named) line.appendChild(el('small', '', ' ' + d.methods[m].label));
+                        box.appendChild(line);
+                    }
+                }
+            }
+        } catch (e) { /* keep the static defaults */ }
     };
     xhr.send();
+})();
+
+// The router reports a failed login in English. Say it in Bangla and tell the
+// customer what to do - most often a registered number that has no package yet.
+(function() {
+    var boxes = document.getElementsByClassName('js-rerr');
+    for (var i = 0; i < boxes.length; i++) {
+        var t = (boxes[i].textContent || '').toLowerCase();
+        var bn = '';
+        if (t.indexOf('invalid username or password') !== -1) {
+            bn = 'নম্বর/কোড বা পাসওয়ার্ড সঠিক নয়, অথবা এই নম্বরে কোনো প্যাকেজ চালু নেই। প্যাকেজ চালু করতে উপরের নিয়মে রিচার্জ করুন।';
+        } else if (t.indexOf('uptime limit') !== -1 || t.indexOf('traffic limit') !== -1) {
+            bn = 'আপনার প্যাকেজের মেয়াদ শেষ। আবার চালু করতে রিচার্জ করুন।';
+        } else if (t.indexOf('no more sessions') !== -1) {
+            bn = 'এই একাউন্ট অন্য ডিভাইসে চালু আছে। এক মিনিট পর আবার চেষ্টা করুন।';
+        } else if (t.indexOf('already authorizing') !== -1) {
+            bn = 'লগইন হচ্ছে, কয়েক সেকেন্ড পর আবার চেষ্টা করুন।';
+        }
+        if (bn) boxes[i].textContent = bn;
+    }
 })();
 
 // Per-device notice: ask the billing server whether the admin has left a message
@@ -427,12 +514,12 @@ document.getElementById('registerForm').onsubmit = function(e) {
     var btn = document.getElementById('reg-btn');
     var msg = document.getElementById('reg-message');
 
-    if (!/^01[0-9]{9}$/.test(phone)) {
+    if (!/^01[3-9][0-9]{8}$/.test(phone)) {
         msg.innerHTML = '<div class="err">সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)</div>';
         return;
     }
-    if (name.length < 2) {
-        msg.innerHTML = '<div class="err">আপনার নাম দিন</div>';
+    if (name.length < 3) {
+        msg.innerHTML = '<div class="err">আপনার নাম দিন (কমপক্ষে ৩ অক্ষর)</div>';
         return;
     }
 
