@@ -75,8 +75,14 @@
                 <ol class="steps">
                     <li>উপরের নম্বরে <b>Send Money</b> করুন{if $plan} — <span class="hl">{$plan['price']} টাকা</span>{/if}।</li>
                     <li><b>Reference</b>-এ আপনার কাস্টমার আইডি লিখুন{if $customer}: <span class="hl">{$customer['id']}</span>{/if}। তাহলে ইন্টারনেট নিজে থেকেই চালু হয়ে যাবে।</li>
-                    <li>কয়েক মিনিটে চালু না হলে নিচে TrxID জমা দিন।</li>
+                    <li>কয়েক মিনিটে চালু না হলে, অথবা এজেন্ট থেকে <b>Cash In</b> করলে, নিচে TrxID জমা দিন।</li>
                 </ol>
+                {if $hotspot_prices}
+                    <p style="margin:12px 0 0; font-size:14px"><b>হটস্পট প্যাকেজ:</b>
+                        {foreach $hotspot_prices as $hp}{$hp['price']} টাকা = {$hp['name_plan']|escape}{if !$hp@last} &middot; {/if}{/foreach}
+                        <br>হটস্পটের জন্য Reference-এ আপনার মোবাইল নম্বর দিন — ঠিক প্যাকেজের টাকা পাঠালে সেটিই চালু হবে।
+                        নতুন নম্বরের পাসওয়ার্ড: নম্বরের শেষ ৬ সংখ্যা।</p>
+                {/if}
             </div>
 
             <div class="form">

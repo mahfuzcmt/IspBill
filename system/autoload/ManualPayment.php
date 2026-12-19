@@ -69,15 +69,80 @@ class ManualPayment
     }
 
     /**
-     * Pull the payment facts out of a wallet SMS. Returns null unless it is a
-     * "money received" message with a transaction id and an amount.
+     * The hotspot plan that costs exactly this amount, if exactly one does.
+     * Hotspot packages are bought by paying their price (10 Tk = 1-Day, ...),
+     * so the amount says which one the customer wants. Free plans never match.
+     */
+    public static function planByAmount($amount)
+    {
+        $amount = (float) $amount;
+        if ($amount <= 0) {
+            return null;
+        }
+        $hit = [];
+        foreach (ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->find_many() as $p) {
+            if (abs((float) $p['price'] - $amount) < 0.005) {
+                $hit[] = $p;
+            }
+        }
+        return count($hit) === 1 ? $hit[0] : null;
+    }
+
+    /**
+     * The plan a received amount pays for. A PPPoE subscriber always renews
+     * the current plan. A hotspot customer (or an account with no plan yet)
+     * gets the hotspot plan priced at exactly that amount, else the current one.
+     */
+    public static function planForPayment($customer, $amount)
+    {
+        $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->order_by_desc('id')->find_one();
+        if ($b && $b['type'] !== 'Hotspot') {
+            return self::planFor($customer);
+        }
+        $byAmount = self::planByAmount($amount);
+        return $byAmount ?: self::planFor($customer);
+    }
+
+    /**
+     * Account for a mobile number that paid before registering - the same
+     * account the captive-portal registration creates (login = number,
+     * password = its last 6 digits).
+     */
+    private static function createHotspotCustomer($phone, $trxid)
+    {
+        $c = ORM::for_table('tbl_customers')->create();
+        $c->username    = $phone;
+        $c->password    = substr($phone, -6);
+        $c->fullname    = $phone;
+        $c->phonenumber = $phone;
+        $c->email       = $phone . '@hotspot.local';
+        $c->address     = 'Created from payment ' . $trxid;
+        $c->created_at  = date('Y-m-d H:i:s');
+        $c->save();
+        if (function_exists('_log')) {
+            _log("Hotspot account $phone created from payment $trxid", 'User', $c->id());
+        }
+        return ORM::for_table('tbl_customers')->find_one($c->id());
+    }
+
+    /**
+     * Pull the payment facts out of a wallet SMS. Returns null unless it is
+     * incoming money - a Send Money received or an agent Cash In - with a
+     * transaction id and an amount. Outgoing messages (the owner's own Send
+     * Money, Cash Out, Payment) are ignored.
+     * 'kind' is 'cashin' for an agent deposit: there the "sender" is the agent
+     * and there is no reference, so only the customer's TrxID can place it.
      * The wallets word these differently and change them now and then, so the
      * patterns are deliberately loose; the raw text is always stored.
      */
     public static function parseSms($from, $text)
     {
         $text = trim(preg_replace('/\s+/u', ' ', (string) $text));
-        if ($text === '' || !preg_match('/receiv/i', $text)) {
+        $cashIn = (bool) preg_match('/cash[\s\-]*in/i', $text);
+        if ($text === '' || !($cashIn || preg_match('/receiv/i', $text))) {
+            return null;
+        }
+        if (preg_match('/cash[\s\-]*out|send money (?:tk|of|to)|you have (?:sent|paid)|payment (?:tk|of|to)\b/i', $text)) {
             return null;
         }
         if (!preg_match('/(?:Trx\s*ID|Txn\s*ID|Transaction\s*ID)\s*[:\-]?\s*([A-Z0-9]{6,20})/i', $text, $m)) {
@@ -90,7 +155,7 @@ class ManualPayment
         $amount = (float) str_replace(',', '', $m[1]);
 
         $sender = '';
-        if (preg_match('/(?:from|Sender)\s*(?:A\/C)?\s*[:\-]?\s*\+?(?:88)?(01\d{9})/i', $text, $m)) {
+        if (preg_match('/(?:from|Sender|Uddokta|Agent)\s*(?:A\/C)?\s*[:\-]?\s*\+?(?:88)?(01\d{9})/i', $text, $m)) {
             $sender = $m[1];
         }
         $reference = '';
@@ -111,7 +176,8 @@ class ManualPayment
         if ($provider === 'other' && preg_match('/16216|dbbl/i', $hay)) {
             $provider = 'rocket';
         }
-        return ['trxid' => $trx, 'amount' => $amount, 'sender' => $sender, 'reference' => $reference, 'provider' => $provider];
+        return ['trxid' => $trx, 'amount' => $amount, 'sender' => $sender, 'reference' => $reference,
+                'provider' => $provider, 'kind' => $cashIn ? 'cashin' : 'send'];
     }
 
     private static function row($trxid)
@@ -148,12 +214,37 @@ class ManualPayment
         $row->sms_at        = date('Y-m-d H:i:s');
 
         // "Customer ID in the reference": no claim needed if it names an account.
+        // A mobile number with no account yet gets one, but only when the amount
+        // buys a hotspot plan - a stray payment must not create junk accounts.
         if (empty($row['customer_id']) && $p['reference'] !== '') {
             $c = self::findCustomer($p['reference']);
+            if (!$c && preg_match('/^01[3-9]\d{8}$/', $p['reference']) && self::planByAmount($p['amount'])) {
+                $c = self::createHotspotCustomer($p['reference'], $p['trxid']);
+            }
             if ($c) {
-                $plan = self::planFor($c);
                 $row->customer_id = $c['id'];
-                $row->plan_id     = $plan ? $plan['id'] : null;
+            }
+        }
+        // Send Money with no (usable) reference: the sending number itself, if
+        // it is a customer's number. Never for Cash In - that number is the agent.
+        if (empty($row['customer_id']) && $p['kind'] === 'send' && $p['sender'] !== '') {
+            $c = ORM::for_table('tbl_customers')->where('username', $p['sender'])->find_one();
+            if (!$c) {
+                $same = ORM::for_table('tbl_customers')->where('phonenumber', $p['sender'])->find_many();
+                $c = count($same) === 1 ? $same[0] : null;   // shared phone number = ambiguous
+            }
+            if ($c) {
+                $row->customer_id = $c['id'];
+                $row->note = 'matched by sender number';
+            }
+        }
+        // Now that the amount is known it decides the plan (see planForPayment);
+        // a plan picked earlier on the pay page stays if nothing better is known.
+        if (!empty($row['customer_id'])) {
+            $c = ORM::for_table('tbl_customers')->find_one($row['customer_id']);
+            $plan = $c ? self::planForPayment($c, $p['amount']) : null;
+            if ($plan) {
+                $row->plan_id = $plan['id'];
             }
         }
         $row->save();
@@ -195,6 +286,14 @@ class ManualPayment
             $row->note = mb_substr('Also claimed by customer #' . $customer['id'] . ' (' . $customer['username'] . ')', 0, 255);
             $row->save();
             return ['ok' => true, 'state' => 'pending'];
+        }
+        // If the money already arrived, its amount decides the plan (a Cash In
+        // of 10 Tk is a 1-Day, whatever the account had before).
+        if (!empty($row['sms_at'])) {
+            $paidFor = self::planForPayment($customer, $row['sms_amount']);
+            if ($paidFor) {
+                $plan = $paidFor;
+            }
         }
         $row->customer_id = $customer['id'];
         $row->plan_id     = $plan ? $plan['id'] : null;
@@ -266,10 +365,33 @@ class ManualPayment
         $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->order_by_desc('id')->find_one();
         $router = ($b && $b['routers'] !== '') ? $b['routers'] : $plan['routers'];
         $label = isset(self::$providers[$row['provider']]) ? self::$providers[$row['provider']] : 'Wallet';
+
+        // Hotspot time already paid for is kept: a recharge normally counts
+        // from now, which would throw away e.g. 29 days of a 30-Days plan when
+        // the customer sends 10 Tk for one more day.
+        $carry = 0;
+        if ($plan['type'] === 'Hotspot' && $b && $b['type'] === 'Hotspot' && $b['status'] === 'on') {
+            $carry = max(0, strtotime($b['expiration'] . ' ' . $b['time']) - time());
+        }
         try {
             $ok = Package::rechargeUser($customer['id'], $router, $plan['id'], $label, 'TrxID ' . $row['trxid']);
         } catch (Throwable $e) {
             $ok = false;
+        }
+        if ($ok && $carry > 0) {
+            $nb = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->order_by_desc('id')->find_one();
+            if ($nb) {
+                $until = strtotime($nb['expiration'] . ' ' . $nb['time']) + $carry;
+                $nb->expiration = date('Y-m-d', $until);
+                $nb->time       = date('H:i:s', $until);
+                $nb->save();
+                $tx = ORM::for_table('tbl_transactions')->where('username', $customer['username'])->order_by_desc('id')->find_one();
+                if ($tx) {
+                    $tx->expiration = date('Y-m-d', $until);
+                    $tx->time       = date('H:i:s', $until);
+                    $tx->save();
+                }
+            }
         }
         if (!$ok) {
             ORM::get_db()->prepare(

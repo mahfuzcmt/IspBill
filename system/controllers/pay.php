@@ -78,6 +78,16 @@ $ui->assign('plan', $plan);
 $ui->assign('recharge', $recharge);
 $ui->assign('not_found', ($ref !== '' && !$customer && !$result));
 $ui->assign('plans', (!$customer || $plan) ? [] : ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->find_many());
+// Hotspot price list, for anyone who is not a PPPoE subscriber.
+$hotspotPrices = [];
+if (!$recharge || $recharge['type'] === 'Hotspot') {
+    foreach (ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->order_by_asc('validity')->find_many() as $hp) {
+        if ((float) $hp['price'] > 0) {
+            $hotspotPrices[] = ['price' => $hp['price'], 'name_plan' => $hp['name_plan']];
+        }
+    }
+}
+$ui->assign('hotspot_prices', $hotspotPrices);
 $ui->assign('methods', ManualPayment::methods($config));
 $ui->assign('providers', ManualPayment::$providers);
 $ui->assign('support_number', !empty($config['expiry_support_number']) ? $config['expiry_support_number'] : '01975585960');
