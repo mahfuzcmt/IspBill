@@ -328,6 +328,44 @@ if (empty($config['schema_hotspot_notices_v1'])) {
     $config['schema_hotspot_notices_v1'] = '1';
 }
 
+// Payments to the personal wallet numbers: one row per TrxID, fed by the
+// forwarded wallet SMS and by the customer's TrxID claim (see ManualPayment).
+if (empty($config['schema_manual_payments_v1'])) {
+    $db = ORM::get_db();
+    $db->exec("CREATE TABLE IF NOT EXISTS `tbl_manual_payments` (
+        `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        `trxid` VARCHAR(32) NOT NULL,
+        `provider` VARCHAR(16) NOT NULL DEFAULT 'other',
+        `sms_amount` DECIMAL(10,2) NULL DEFAULT NULL,
+        `sms_sender` VARCHAR(20) DEFAULT NULL,
+        `sms_reference` VARCHAR(64) DEFAULT NULL,
+        `sms_text` TEXT DEFAULT NULL,
+        `sms_at` DATETIME NULL DEFAULT NULL,
+        `customer_id` INT NULL DEFAULT NULL,
+        `plan_id` INT NULL DEFAULT NULL,
+        `claimed_at` DATETIME NULL DEFAULT NULL,
+        `claim_ip` VARCHAR(45) DEFAULT NULL,
+        `status` VARCHAR(12) NOT NULL DEFAULT 'pending',
+        `applied_at` DATETIME NULL DEFAULT NULL,
+        `applied_by` VARCHAR(45) DEFAULT NULL,
+        `note` VARCHAR(255) DEFAULT NULL,
+        `created_at` DATETIME NOT NULL,
+        UNIQUE KEY `uniq_trxid` (`trxid`),
+        INDEX `idx_status` (`status`),
+        INDEX `idx_claim_ip` (`claim_ip`, `claimed_at`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    foreach (['schema_manual_payments_v1' => '1', 'payment_sms_token' => bin2hex(random_bytes(16))] as $k => $val) {
+        $flag = ORM::for_table('tbl_appconfig')->where('setting', $k)->find_one();
+        if (!$flag) {
+            $flag = ORM::for_table('tbl_appconfig')->create();
+            $flag->setting = $k;
+            $flag->value = $val;
+            $flag->save();
+        }
+        $config[$k] = $flag->value;
+    }
+}
+
 date_default_timezone_set($config['timezone']);
 $_c = $config;
 
