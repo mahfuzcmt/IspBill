@@ -123,6 +123,8 @@
                                         href="{$_url}prepaid/refill">{$_L['Refill_Account']}</a></li>
                                 <li {if $_routes[1] eq 'recharge'}class="active" {/if}><a
                                         href="{$_url}prepaid/recharge">{$_L['Recharge_Account']}</a></li>
+                                <li {if $_routes[0] eq 'payments'}class="active" {/if}><a
+                                        href="{$_url}payments/list">Payments (bKash/Nagad)</a></li>
                                 {$_MENU_PREPAID}
                             </ul>
                         </li>

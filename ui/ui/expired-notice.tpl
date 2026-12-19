@@ -71,10 +71,16 @@
         <p class="bn-big">অনুগ্রহ করে রিচার্জ করুন।</p>
 
         <div class="id-row">
-            <span class="label">আপনার আইডি / Your ID</span>
-            <span class="value">{$username}</span>
+            {if $customer}
+                <span class="label">আপনার কাস্টমার আইডি / Your Customer ID</span>
+                <span class="value">{$customer['id']}</span>
+            {else}
+                <span class="label">আপনার আইডি / Your ID</span>
+                <span class="value">{$username}</span>
+            {/if}
             {if $customer}
                 <div style="margin-top:6px; font-size:14px; color:var(--muted)">
+                    {$username} &middot;
                     {if $customer['fullname']}{$customer['fullname']} &middot; {/if}
                     {if $recharge && $recharge['namebp']}প্ল্যান / Plan: {$recharge['namebp']}{/if}
                     {if $recharge && $recharge['expiration']} &middot; মেয়াদ শেষ / Expired: {$recharge['expiration']}{/if}
@@ -83,16 +89,41 @@
         </div>
 
         <div class="pay">
-            <h3>সেন্ড মানি করুন / Send money to</h3>
-            <div class="pay-num"><a href="tel:{$pay_number}">{$pay_number}</a></div>
-            <div class="pay-methods">
-                <span>bKash</span> <span>Nagad</span> <span>Rocket</span>
-            </div>
+            <h3>১. সেন্ড মানি করুন / Send money to</h3>
+            {foreach $methods as $m}
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0">
+                    <strong style="font-size:15px">{$m['label']|escape}</strong>
+                    <span class="pay-num"><a href="tel:{$m['number']|escape}">{$m['number']|escape}</a></span>
+                </div>
+            {/foreach}
             <ul class="steps">
-                <li>Send Money করার সময় <strong>Reference</strong>-এ আপনার আইডি <strong style="color:var(--bad)">{$username}</strong> দিন।</li>
-                <li>রিচার্জ সম্পন্ন হলে কয়েক মিনিটের মধ্যে ইন্টারনেট চালু হয়ে যাবে।</li>
-                <li>পেমেন্ট করার পর এই পেজটি <a href="javascript:location.reload()">রিফ্রেশ</a> করুন।</li>
+                {if $plan}<li>বিলের পরিমাণ: <strong style="color:var(--bad)">{$plan['price']} টাকা</strong> ({$plan['name_plan']|escape})</li>{/if}
+                <li>Send Money করার সময় <strong>Reference</strong>-এ আপনার কাস্টমার আইডি
+                    <strong style="color:var(--bad)">{if $customer}{$customer['id']}{else}{$username}{/if}</strong> দিন।
+                    তাহলে ইন্টারনেট নিজে থেকেই চালু হয়ে যাবে।</li>
+                <li>কয়েক মিনিটে চালু না হলে নিচে TrxID জমা দিন।</li>
             </ul>
+        </div>
+
+        <div class="pay" style="background:#F1F5F9; border-color:#CBD5E1">
+            <h3>২. পেমেন্ট করেছেন? TrxID জমা দিন</h3>
+            <form method="post" action="/index.php?_route=pay/submit" autocomplete="off">
+                {if $customer}
+                    <input type="hidden" name="customer" value="{$customer['id']}">
+                {else}
+                    <input type="text" name="customer" required placeholder="কাস্টমার আইডি বা মোবাইল নম্বর"
+                        style="width:100%; padding:12px; font-size:16px; border:2px solid #CBD5E1; border-radius:8px; margin-bottom:10px">
+                {/if}
+                <select name="provider" required
+                    style="width:100%; padding:12px; font-size:16px; border:2px solid #CBD5E1; border-radius:8px; margin-bottom:10px">
+                    {foreach $providers as $k => $v}<option value="{$k}">{$v}</option>{/foreach}
+                </select>
+                <input type="text" name="trxid" maxlength="20" required placeholder="TrxID (যেমন: 9FG4H7K2LM)"
+                    style="width:100%; padding:12px; font-size:16px; border:2px solid #CBD5E1; border-radius:8px; text-transform:uppercase; letter-spacing:2px">
+                <button type="submit"
+                    style="width:100%; margin-top:12px; padding:14px; font-size:18px; font-weight:700; color:#fff; background:#15803D; border:0; border-radius:10px">জমা দিন</button>
+            </form>
+            <p style="margin:10px 0 0; font-size:13px; color:var(--muted)">টাকা পাঠানোর পর আপনার ফোনে আসা SMS-এ TrxID লেখা থাকে।</p>
         </div>
 
         <p style="margin:18px 0 4px"><strong>অথবা সরাসরি কল করুন / Or call</strong></p>

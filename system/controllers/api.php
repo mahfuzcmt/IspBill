@@ -39,6 +39,14 @@ switch ($action) {
         hotspot_notice();
         break;
 
+    case 'hotspot-voucher':
+        hotspot_voucher();
+        break;
+
+    case 'payment-sms':
+        payment_sms();
+        break;
+
     default:
         json_response(false, 'Invalid API endpoint');
 }
@@ -63,7 +71,35 @@ function hotspot_trial_info() {
     };
     $label = ($min % 60 === 0) ? ($toBn($min / 60) . ' ঘন্টা') : ($toBn($min) . ' মিনিট');
 
-    json_response(true, $label, ['minutes' => $min, 'label' => $label]);
+    // Also what the "recharge" card on the portal shows, so prices and pay-to
+    // numbers follow the admin settings without re-uploading the page.
+    $units = ['Mins' => 'মিনিট', 'Hrs' => 'ঘন্টা', 'Days' => 'দিন', 'Months' => 'মাস'];
+    $plans = [];
+    foreach (ORM::for_table('tbl_plans')->where('type', 'Hotspot')->where('enabled', '1')->find_many() as $p) {
+        if ((float) $p['price'] <= 0) continue;
+        $plans[] = [
+            'amount' => (float) $p['price'],
+            'price'  => $toBn($p['price']) . ' টাকা',
+            'label'  => $toBn($p['validity']) . ' ' . ($units[$p['validity_unit']] ?? 'দিন'),
+        ];
+    }
+    usort($plans, function ($a, $b) { return $a['amount'] <=> $b['amount']; });
+    $methods = [];
+    $custom  = false;
+    foreach (ManualPayment::methods($config) as $m) {
+        $methods[] = ['label' => $m['label'], 'number' => $m['number']];
+        if (!empty($config['pay_number_' . $m['key']])) $custom = true;
+    }
+
+    json_response(true, $label, [
+        'minutes' => $min,
+        'label'   => $label,
+        'enabled' => (($config['hotspot_trial_enabled'] ?? '1') === '1'),
+        'plans'   => $plans,
+        'methods' => $methods,
+        // false = no wallet numbers entered yet; the single legacy number is shown
+        'methods_named' => $custom,
+    ]);
 }
 
 /**
@@ -90,6 +126,103 @@ function hotspot_notice() {
         json_response(true, (string) $n['message']);
     } catch (Throwable $e) {
         json_response(false, '');
+    }
+}
+
+/**
+ * Wallet SMS forwarded from the owner's phone. Protected by the secret token
+ * in the address (Payments page). Accepts form fields or a JSON body; the SMS
+ * text may arrive as message / text / body / msg and the sender as from /
+ * sender / number, since forwarder apps name them differently.
+ */
+function payment_sms() {
+    global $config;
+    $in = $_POST + $_GET;
+    $json = json_decode((string) file_get_contents('php://input'), true);
+    if (is_array($json)) {
+        $in += $json;
+    }
+    $token = (string) ($in['token'] ?? '');
+    if (empty($config['payment_sms_token']) || !hash_equals((string) $config['payment_sms_token'], $token)) {
+        http_response_code(403);
+        json_response(false, 'forbidden');
+    }
+    $text = '';
+    foreach (['message', 'text', 'body', 'msg', 'content'] as $k) {
+        if (!empty($in[$k]) && is_string($in[$k])) { $text = $in[$k]; break; }
+    }
+    $from = '';
+    foreach (['from', 'sender', 'number', 'address'] as $k) {
+        if (!empty($in[$k]) && is_string($in[$k])) { $from = $in[$k]; break; }
+    }
+    try {
+        $state = ManualPayment::ingestSms($from, $text);
+    } catch (Throwable $e) {
+        _log('Payment SMS error: ' . $e->getMessage());
+        http_response_code(500);
+        json_response(false, 'error');
+    }
+    json_response(true, $state);
+}
+
+/**
+ * Redeem a voucher onto a registered mobile number from the captive portal.
+ * The plan is attached to the customer's account (so the number appears as a
+ * hotspot customer and the customer signs in with number + password) instead
+ * of the code becoming an anonymous login. No password is returned: the portal
+ * sends the customer to the sign-in form.
+ */
+function hotspot_voucher() {
+    $phone = trim($_POST['phone'] ?? '');
+    $code  = strtoupper(preg_replace('/\s+/', '', (string) ($_POST['code'] ?? '')));
+
+    if (!preg_match('/^01[3-9][0-9]{8}$/', $phone)) {
+        json_response(false, 'সঠিক মোবাইল নম্বর দিন');
+    }
+    if (!preg_match('/^[A-Z0-9]{4,55}$/', $code)) {
+        json_response(false, 'ভাউচার কোড সঠিক নয়');
+    }
+
+    $c = ORM::for_table('tbl_customers')->where('username', $phone)->find_one();
+    if (!$c) {
+        json_response(false, 'এই নম্বরটি রেজিস্টার করা নেই। আগে রেজিস্টার ট্যাব থেকে রেজিস্টার করুন।', ['reason' => 'not_registered']);
+    }
+    $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $c['id'])->find_one();
+    if ($b && $b['type'] !== 'Hotspot') {
+        json_response(false, 'এই নম্বরে ভাউচার যুক্ত করা যাবে না। অফিসে যোগাযোগ করুন।');
+    }
+
+    $v = ORM::for_table('tbl_voucher')->where('code', $code)->where('type', 'Hotspot')->find_one();
+    if (!$v) {
+        json_response(false, 'ভাউচার কোড সঠিক নয়');
+    }
+    $plan = ORM::for_table('tbl_plans')->find_one($v['id_plan']);
+    if (!$plan) {
+        json_response(false, 'ভাউচারটি ব্যবহার করা যাচ্ছে না। অফিসে যোগাযোগ করুন।');
+    }
+
+    try {
+        // Claim the voucher atomically so two requests can't both redeem it.
+        $claim = ORM::get_db()->prepare(
+            "UPDATE tbl_voucher SET status = '1', `user` = ? WHERE id = ? AND status = '0' AND first_used_at IS NULL"
+        );
+        $claim->execute([$phone, $v['id']]);
+        if ($claim->rowCount() !== 1) {
+            json_response(false, 'এই ভাউচারটি আগেই ব্যবহার করা হয়েছে');
+        }
+
+        $err = Package::attachHotspotVoucher($c, $v, $plan);
+        if ($err !== null) {
+            // Router could not be updated: give the voucher back, nothing was saved.
+            ORM::get_db()->prepare("UPDATE tbl_voucher SET status = '0', `user` = '0' WHERE id = ?")->execute([$v['id']]);
+            _log("Hotspot voucher $code for $phone NOT applied: $err");
+            json_response(false, 'সার্ভার সমস্যা, একটু পরে আবার চেষ্টা করুন');
+        }
+        _log("Hotspot voucher $code applied to $phone ({$plan['name_plan']}) from the portal", 'User', $c['id']);
+        json_response(true, 'ভাউচার আপনার নম্বরে যুক্ত হয়েছে। এখন মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে সাইন ইন করুন।', ['plan' => $plan['name_plan']]);
+    } catch (Throwable $e) {
+        _log("Hotspot voucher error ($code, $phone): " . $e->getMessage());
+        json_response(false, 'সার্ভার সমস্যা, একটু পরে আবার চেষ্টা করুন');
     }
 }
 

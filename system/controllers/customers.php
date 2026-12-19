@@ -676,6 +676,23 @@ switch ($action) {
             }
         }
 
+        // Hotspot: the router keeps its own copy of the login name and password,
+        // so an edit that stays in the billing database leaves the old password
+        // working at the captive portal and the new one rejected.
+        if ($pushToRouter && $mikrotik && empty($config['radius_mode']) && $service === 'Hotspot') {
+            $passwordChanged = ($password !== '' && $password !== $oldPassword);
+            if ($passwordChanged || $oldUsername !== $username) {
+                $pushErr = Mikrotik::updateHotspotUserRest(
+                    $mikrotik, $oldUsername,
+                    $passwordChanged ? $password : null,
+                    $oldUsername !== $username ? $username : null
+                );
+                if ($pushErr !== null) {
+                    $routerWarning = ' (NOT updated on the router: ' . $pushErr . ' - the old login still works there)';
+                }
+            }
+        }
+
         // ---- Notify customer via SMS on status flip (opt-in per submission) ----
         // The "Send SMS to customer" checkbox in the form is unchecked by default, so
         // routine status flips (e.g. auto-corrections, internal updates) don't spam
