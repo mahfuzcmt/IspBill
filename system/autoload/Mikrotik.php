@@ -483,7 +483,7 @@ class Mikrotik
         if (is_array($check['data'])) {
             foreach ($check['data'] as $existing) {
                 if (!empty($existing['.id'])) {
-                    self::restRequest($base . '/' . rawurlencode($existing['.id']), 'DELETE', null, $user, $pass);
+                    self::restRequest($base . '/' . self::restId($existing['.id']), 'DELETE', null, $user, $pass);
                 }
             }
         }
@@ -573,6 +573,73 @@ class Mikrotik
                 return $e->getMessage();
             }
         }
+    }
+
+    /**
+     * Push a hotspot account's new login name and/or password to the router
+     * (REST, the working path on RouterOS v7). When the password changes, the
+     * account's live sessions and remembered-device cookies are removed too:
+     * otherwise a device that knew the old password stays online and keeps
+     * logging itself back in by cookie without ever being asked for the new one.
+     *
+     * @param array|null  $router      Mikrotik::info() / tbl_routers row
+     * @param string      $name        current login name on the router
+     * @param string|null $newPassword null = leave the password alone
+     * @param string|null $newName     null = leave the name alone
+     * @return string|null null on success (or when the router has no such user,
+     *                     which is normal for an account with no active plan),
+     *                     else a short error for the admin
+     */
+    public static function updateHotspotUserRest($router, $name, $newPassword = null, $newName = null)
+    {
+        if (!$router || empty($router['ip_address'])) {
+            return 'router not found';
+        }
+        $base = 'http://' . explode(':', $router['ip_address'])[0] . '/rest/ip/hotspot/';
+        $u = $router['username'];
+        $p = $router['password'];
+
+        $found = self::restRequest($base . 'user?name=' . rawurlencode($name), 'GET', null, $u, $p);
+        if (!$found['ok']) {
+            return 'router unreachable (' . $found['error'] . ')';
+        }
+        if (!is_array($found['data']) || empty($found['data'][0]['.id'])) {
+            return null;
+        }
+
+        $changes = [];
+        if ($newPassword !== null) $changes['password'] = $newPassword;
+        if ($newName !== null && $newName !== $name) $changes['name'] = $newName;
+        if ($changes) {
+            $set = self::restRequest($base . 'user/' . self::restId($found['data'][0]['.id']), 'PATCH', $changes, $u, $p);
+            if (!$set['ok']) {
+                return 'router rejected the change (' . $set['error'] . ')';
+            }
+        }
+
+        if ($newPassword !== null) {
+            foreach (['cookie', 'active'] as $what) {
+                $rows = self::restRequest($base . $what . '?user=' . rawurlencode($name), 'GET', null, $u, $p);
+                if ($rows['ok'] && is_array($rows['data'])) {
+                    foreach ($rows['data'] as $row) {
+                        if (!empty($row['.id'])) {
+                            self::restRequest($base . $what . '/' . self::restId($row['.id']), 'DELETE', null, $u, $p);
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A record id ("*1A") as a REST path segment. It must NOT be URL-encoded:
+     * RouterOS answers HTTP 500 to "%2A1A", so an encoded DELETE/PATCH silently
+     * does nothing. Ids are "*" + hex, so they are safe to send as they are.
+     */
+    private static function restId($id)
+    {
+        return preg_replace('/[^*0-9A-Fa-f]/', '', (string) $id);
     }
 
     /**
