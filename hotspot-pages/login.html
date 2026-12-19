@@ -125,6 +125,7 @@ $(else)
 <div class="divider">অথবা লগইন করুন</div>
 $(endif)
 
+<div id="login-ok" class="success" style="display:none"></div>
 <form name="login" action="$(link-login-only)" method="post" autocomplete="off">
 <input type="hidden" name="dst" value="$(link-orig)">
 <input type="hidden" name="popup" value="true">
@@ -204,12 +205,18 @@ $(endif)
 <!-- Voucher Tab -->
 <div id="voucher" class="tab-content">
 $(if error)<div class="err">$(error)</div>$(endif)
+<div id="voucher-msg" class="err" style="display:none"></div>
 <form name="voucher" action="$(link-login-only)" method="post" autocomplete="off">
 <input type="hidden" name="dst" value="$(link-orig)">
 <input type="hidden" name="popup" value="true">
 <div class="field">
 <label>ভাউচার কোড</label>
 <input type="text" name="username" placeholder="ভাউচার কোড লিখুন" required autocomplete="off" style="text-transform:uppercase;letter-spacing:2px">
+</div>
+<div class="field">
+<label>মোবাইল নম্বর <span style="font-weight:normal;color:#888">(রেজিস্টার করা থাকলে দিন)</span></label>
+<input type="tel" id="voucher-phone" placeholder="01XXXXXXXXX" maxlength="11" autocomplete="off">
+<div style="font-size:11px;color:#888;margin-top:5px">নম্বর দিলে ভাউচারটি আপনার একাউন্টে যুক্ত হবে এবং নম্বর ও পাসওয়ার্ড দিয়ে সাইন ইন করতে পারবেন।</div>
 </div>
 <input type="hidden" name="password" value="">
 <button type="submit" class="btn btn-voucher" onclick="setVoucherPassword()">ভাউচার রিডিম করুন</button>
@@ -258,9 +265,53 @@ function setVoucherPassword() {
     document.querySelector('#voucher input[name="password"]').value = code;
 }
 
+// With a mobile number, the voucher is attached to that registered account by
+// the billing server and the customer then signs in with number + password.
+// Without one (or if the billing server can't be reached) the code logs in on
+// its own, as before.
 document.querySelector('#voucher form').onsubmit = function() {
     setVoucherPassword();
-    return true;
+    var form  = this;
+    var phone = (document.getElementById('voucher-phone').value || '').replace(/\s/g, '');
+    var msg   = document.getElementById('voucher-msg');
+    msg.style.display = 'none';
+    if (phone === '') return true;
+    if (!/^01[3-9][0-9]{8}$/.test(phone)) {
+        msg.textContent = 'সঠিক মোবাইল নম্বর দিন (১১ সংখ্যা), অথবা ঘরটি খালি রাখুন';
+        msg.style.display = 'block';
+        return false;
+    }
+    var btn  = form.querySelector('button[type="submit"]');
+    var code = form.querySelector('input[name="username"]').value;
+    btn.disabled = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', 'http://isp.sodaionline.com:8081/index.php?_route=api/hotspot-voucher', true);
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    xhr.timeout = 20000;
+    var fail = function(text) {
+        btn.disabled = false;
+        msg.textContent = text;
+        msg.style.display = 'block';
+    };
+    xhr.onload = function() {
+        var res = null;
+        try { res = JSON.parse(xhr.responseText); } catch (e) {}
+        if (!res) return fail('সার্ভার সমস্যা, একটু পরে আবার চেষ্টা করুন');
+        if (!res.success) return fail(res.message || 'ভাউচার যুক্ত করা যায়নি');
+        // Attached: hand over to the sign-in form with the number filled in.
+        btn.disabled = false;
+        showTab('login');
+        var lf = document.forms['login'];
+        lf.elements['username'].value = phone;
+        lf.elements['password'].value = '';
+        lf.elements['password'].focus();
+        var ok = document.getElementById('login-ok');
+        ok.textContent = res.message + ' (পাসওয়ার্ড পরিবর্তন না করে থাকলে: নম্বরের শেষ ৬ সংখ্যা)';
+        ok.style.display = 'block';
+    };
+    xhr.onerror = xhr.ontimeout = function() { fail('সার্ভারে সংযোগ হচ্ছে না, একটু পরে আবার চেষ্টা করুন'); };
+    xhr.send('phone=' + encodeURIComponent(phone) + '&code=' + encodeURIComponent(code));
+    return false;
 };
 
 // Sync the displayed trial duration with the admin setting. login.html is served

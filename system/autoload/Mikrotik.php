@@ -633,6 +633,35 @@ class Mikrotik
     }
 
     /**
+     * Remove a hotspot login from the router together with its live sessions
+     * and remembered-device cookies (REST). Used when a voucher code stops
+     * being a login of its own because it was attached to a customer account.
+     *
+     * @return string|null null on success or if there was nothing to remove
+     */
+    public static function removeHotspotUserRest($router, $name)
+    {
+        if (!$router || empty($router['ip_address'])) {
+            return 'router not found';
+        }
+        $base = 'http://' . explode(':', $router['ip_address'])[0] . '/rest/ip/hotspot/';
+        $u = $router['username'];
+        $p = $router['password'];
+        foreach (['cookie' => 'user', 'active' => 'user', 'user' => 'name'] as $what => $key) {
+            $rows = self::restRequest($base . $what . '?' . $key . '=' . rawurlencode($name), 'GET', null, $u, $p);
+            if (!$rows['ok']) {
+                return 'router unreachable (' . $rows['error'] . ')';
+            }
+            foreach ((array) $rows['data'] as $row) {
+                if (!empty($row['.id'])) {
+                    self::restRequest($base . $what . '/' . self::restId($row['.id']), 'DELETE', null, $u, $p);
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * A record id ("*1A") as a REST path segment. It must NOT be URL-encoded:
      * RouterOS answers HTTP 500 to "%2A1A", so an encoded DELETE/PATCH silently
      * does nothing. Ids are "*" + hex, so they are safe to send as they are.

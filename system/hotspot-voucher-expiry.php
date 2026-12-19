@@ -86,7 +86,7 @@ try {
     // included only so a router user that survived a failed removal gets
     // cleaned up on a later pass.
     $vouchers = [];
-    $sql = "SELECT v.id, v.code, v.status, v.first_used_at, v.expiry,
+    $sql = "SELECT v.id, v.code, v.status, v.`user`, v.first_used_at, v.expiry,
                    p.validity, p.validity_unit
             FROM tbl_voucher v
             LEFT JOIN tbl_plans p ON p.id = v.id_plan
@@ -189,7 +189,10 @@ try {
                 $expireStmt->execute([':id' => $v['id']]);
                 $expired++;
                 $removeFromRouter($code, $u);
-            } elseif (!empty($v['first_used_at']) && $u === null) {
+            } elseif (!empty($v['first_used_at']) && $u === null
+                      && in_array((string) $v['user'], ['', '0', (string) $code], true)) {
+                // (A voucher attached to a customer account has no login of its
+                // own by design - the account's login carries the plan.)
                 // In use and still valid, but the router no longer has the user:
                 // the customer cannot log in. Surface it (fix from the voucher
                 // list: Extend / Reactivate re-creates the router user).
