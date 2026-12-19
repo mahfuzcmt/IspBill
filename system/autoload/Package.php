@@ -136,6 +136,9 @@ class Package
                     if ($client) {
                         try { Mikrotik::removePpoeUser($client, $c['username']); } catch (Throwable $e) {}
                         try { Mikrotik::addPpoeUser($client, $p, $c); } catch (Throwable $e) {}
+                        // End the running session so the customer reconnects on the new profile at once.
+                        // Without it the old session keeps the Suspended profile until their router reboots.
+                        try { Mikrotik::removePpoeActive($client, $c['username']); } catch (Throwable $e) {}
                     }
                 }
 
@@ -170,6 +173,9 @@ class Package
                     $client = Mikrotik::tryClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
                     if ($client) {
                         try { Mikrotik::addPpoeUser($client, $p, $c); } catch (Throwable $e) {}
+                        // End the running session so the customer reconnects on the new profile at once.
+                        // Without it the old session keeps the Suspended profile until their router reboots.
+                        try { Mikrotik::removePpoeActive($client, $c['username']); } catch (Throwable $e) {}
                     }
                 }
 
@@ -234,5 +240,84 @@ class Package
             Message::sendWhatsapp($c['phonenumber'], $msg);
         }
         return true;
+    }
+
+    /**
+     * Put a hotspot voucher's plan onto a customer account, so the customer
+     * signs in with their own number and shows up as a hotspot customer,
+     * instead of the code being an anonymous login of its own.
+     *
+     * The router login for the account is created first: if that fails,
+     * nothing is recorded. The voucher's own router login (name = code) is
+     * then removed so the code cannot be used a second time.
+     *
+     * @param ORM|array $customer   tbl_customers row
+     * @param ORM       $voucher    tbl_voucher row (Hotspot)
+     * @param ORM|array $plan       tbl_plans row of the voucher
+     * @param int|null  $expiryTs   null = now + the plan's validity
+     * @param bool      $recordSale write a tbl_transactions row at the plan price
+     * @return string|null null on success, else a short error (nothing saved)
+     */
+    public static function attachHotspotVoucher($customer, $voucher, $plan, $expiryTs = null, $recordSale = true)
+    {
+        global $config;
+        if ($expiryTs === null) {
+            $n = max(1, (int) $plan['validity']);
+            $units = ['Months' => 'month', 'Hrs' => 'hour', 'Mins' => 'minute'];
+            $unit = isset($units[$plan['validity_unit']]) ? $units[$plan['validity_unit']] : 'day';
+            $expiryTs = strtotime("+$n $unit");
+        }
+        $router = Mikrotik::info($voucher['routers']);
+
+        if (empty($config['radius_mode'])) {
+            $err = Mikrotik::provisionHotspotUser($router, $plan, [
+                'username' => $customer['username'],
+                'password' => $customer['password'],
+            ]);
+            if ($err !== null) {
+                return $err;
+            }
+        }
+
+        $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $customer['id'])->find_one();
+        if (!$b) {
+            $b = ORM::for_table('tbl_user_recharges')->create();
+        }
+        $b->customer_id  = $customer['id'];
+        $b->username     = $customer['username'];
+        $b->plan_id      = $plan['id'];
+        $b->namebp       = $plan['name_plan'];
+        $b->recharged_on = date('Y-m-d');
+        $b->expiration   = date('Y-m-d', $expiryTs);
+        $b->time         = date('H:i:s', $expiryTs);
+        $b->status       = 'on';
+        $b->method       = 'voucher';
+        $b->routers      = $voucher['routers'];
+        $b->type         = 'Hotspot';
+        $b->save();
+
+        if ($recordSale) {
+            $t = ORM::for_table('tbl_transactions')->create();
+            $t->invoice      = 'INV-' . _raid(5);
+            $t->username     = $customer['username'];
+            $t->plan_name    = $plan['name_plan'];
+            $t->price        = $plan['price'];
+            $t->recharged_on = date('Y-m-d');
+            $t->expiration   = date('Y-m-d', $expiryTs);
+            $t->time         = date('H:i:s', $expiryTs);
+            $t->method       = 'voucher';
+            $t->routers      = $voucher['routers'];
+            $t->type         = 'Hotspot';
+            $t->save();
+        }
+
+        $voucher->status = '1';
+        $voucher->user   = $customer['username'];
+        $voucher->save();
+
+        if (empty($config['radius_mode'])) {
+            Mikrotik::removeHotspotUserRest($router, $voucher['code']);
+        }
+        return null;
     }
 }
