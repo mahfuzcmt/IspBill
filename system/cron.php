@@ -153,7 +153,7 @@ foreach ($d as $ds) {
 // the customer ID, which is what they put in the wallet's Reference field.
 //   sms_reminder_days      0 turns it off (default 3)
 //   sms_template_reminder  optional own wording; placeholders {expiration}
-//                          {price} {pay_number} {customer_id} {company} {brand}
+//                          {day} {price} {pay_number} {customer_id} {company} {brand}
 //                          {fullname}. Keep it within 70 characters = one SMS.
 // Honours the SMS master switch (SmsSender refuses to send when it is off).
 // CRON_REMINDER_DRY=1 prints what would be sent and sends nothing.
@@ -177,9 +177,8 @@ if ($remindDays > 0 && class_exists('SmsSender') && ($remindDry || ($remindHour 
         // Bangla is sent as Unicode: one SMS holds 70 characters. The wordings
         // are tried longest first and the first that fits in one SMS is used.
         $tpls = !empty($config['sms_template_reminder']) ? [$config['sms_template_reminder']] : [
-            "{brand} নেট মেয়াদ শেষ {expiration}। বিল {price} টাকা বিকাশ/নগদ {pay_number} Ref {customer_id}",
-            "নেট মেয়াদ শেষ {expiration}। বিল {price} টাকা বিকাশ/নগদ {pay_number} Ref {customer_id}",
-            "মেয়াদ শেষ {expiration}। বিল {price} টাকা বিকাশ {pay_number} Ref {customer_id}",
+            "নেটের মেয়াদ শেষ {day} তারিখে,বিল {price} টাকা বিকাশ/নগদ {pay_number} Ref {customer_id}",
+            "মেয়াদ শেষ {day} তারিখে,বিল {price} টাকা বিকাশ {pay_number} Ref {customer_id}",
         ];
         $payNumber = !empty($config['expiry_pay_number']) ? $config['expiry_pay_number'] : '01975585960';
         if (class_exists('ManualPayment')) {
@@ -204,6 +203,7 @@ if ($remindDays > 0 && class_exists('SmsSender') && ($remindDry || ($remindHour 
             $company = isset($config['CompanyName']) ? trim($config['CompanyName']) : '';
             $vars = [
                 'expiration'  => date('d/m', strtotime($r['expiration'])),
+                'day'         => date('j', strtotime($r['expiration'])),
                 'price'       => $p ? $p['price'] : '',
                 'pay_number'  => $payNumber,
                 'customer_id' => $c['id'],
