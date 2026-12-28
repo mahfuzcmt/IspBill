@@ -59,7 +59,7 @@
                 <span class="label">আপনার কাস্টমার আইডি / Your Customer ID</span>
                 <span class="value">{$customer['id']}</span>
                 <div class="meta">
-                    {$customer['fullname']|escape} &middot; {$customer['username']|escape}
+                    {$shown_name|escape} &middot; {$shown_user|escape}
                     {if $plan}<br>প্যাকেজ: {$plan['name_plan']|escape} &middot; বিল: <b>{$plan['price']} টাকা</b>{/if}
                     {if $recharge && $recharge['expiration']}<br>মেয়াদ: {$recharge['expiration']}{/if}
                 </div>

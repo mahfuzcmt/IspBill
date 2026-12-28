@@ -83,5 +83,10 @@ check('fake cannot replace a real one', ManualPayment::ingestSms('01799999999', 
 check('  amount kept', (float) ORM::for_table('tbl_manual_payments')->where('trxid', 'UNK0000001')->find_one()['sms_amount'], 500.0);
 check('claim settles the unknown payer', ManualPayment::claim($milon, $plan, 'bkash', 'UNK0000001', '1.1.1.1')['state'], 'applied');
 
+check('name masked', ManualPayment::mask(' Mahfuz  Ali '), 'Mah*** A***');
+check('number masked', ManualPayment::mask('01712345678'), '017***');
+check('Bangla name masked', ManualPayment::mask('মিলন'), 'মি***');
+check('empty name', ManualPayment::mask(''), '');
+
 echo $failed ? "\n$failed FAILED\n" : "\nAll passed\n";
 exit($failed ? 1 : 0);

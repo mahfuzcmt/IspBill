@@ -57,6 +57,20 @@ class ManualPayment
         return $c ?: null;
     }
 
+    /**
+     * A name or login shortened for the public pay page: enough for its owner to
+     * recognise, not enough to tell a stranger who it is. The stars are a fixed
+     * number so they do not give away the length.
+     */
+    public static function mask($text)
+    {
+        $words = preg_split('/\s+/u', trim((string) $text), -1, PREG_SPLIT_NO_EMPTY);
+        return implode(' ', array_map(function ($w) {
+            preg_match_all('/\X/u', $w, $m);   // whole letters, so Bangla vowel signs stay attached
+            return implode('', array_slice($m[0], 0, count($m[0]) > 4 ? 3 : 1)) . '***';
+        }, $words ?: []));
+    }
+
     /** The plan a payment renews: the account's current plan, if still offered. */
     public static function planFor($customer)
     {
