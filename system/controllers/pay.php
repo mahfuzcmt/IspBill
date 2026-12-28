@@ -74,6 +74,8 @@ $recharge = $customer ? ORM::for_table('tbl_user_recharges')->where('customer_id
 $ui->assign('result', $result);
 $ui->assign('ref', $ref);
 $ui->assign('customer', $customer);
+$ui->assign('shown_name', $customer ? ManualPayment::mask($customer['fullname']) : '');
+$ui->assign('shown_user', $customer ? ManualPayment::mask($customer['username']) : '');
 $ui->assign('plan', $plan);
 $ui->assign('recharge', $recharge);
 $ui->assign('not_found', ($ref !== '' && !$customer && !$result));
