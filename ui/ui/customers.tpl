@@ -41,6 +41,7 @@
                                         <table class="table table-bordered table-striped">
                                             <thead>
                                                 <tr>
+                                                    <th title="The customer writes this in the payment Reference">Customer ID</th>
                                                     <th>{$_L['Username']}</th>
                                                     <th>{$_L['Full_Name']}</th>
                                                     <th>{$_L['Phone_Number']}</th>
@@ -55,6 +56,7 @@
                                             <tbody>
                                             {foreach $d as $ds}
                                                 <tr>
+                                                    <td align="center"><strong>{$ds['id']}</strong></td>
                                                     <td>{$ds['username']}</td>
                                                     <td>{$ds['fullname']}</td>
                                                     <td>{$ds['phonenumber']}</td>
