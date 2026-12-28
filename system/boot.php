@@ -366,6 +366,22 @@ if (empty($config['schema_manual_payments_v1'])) {
     }
 }
 
+// The sender ID each wallet SMS came from; only a wallet's own ID is trusted.
+if (empty($config['schema_manual_payments_v2'])) {
+    $db = ORM::get_db();
+    if (!$db->query("SHOW COLUMNS FROM `tbl_manual_payments` LIKE 'sms_from'")->fetch()) {
+        $db->exec("ALTER TABLE `tbl_manual_payments` ADD COLUMN `sms_from` VARCHAR(32) DEFAULT NULL AFTER `provider`");
+    }
+    $flag = ORM::for_table('tbl_appconfig')->where('setting','schema_manual_payments_v2')->find_one();
+    if (!$flag) {
+        $flag = ORM::for_table('tbl_appconfig')->create();
+        $flag->setting = 'schema_manual_payments_v2';
+    }
+    $flag->value = '1';
+    $flag->save();
+    $config['schema_manual_payments_v2'] = '1';
+}
+
 date_default_timezone_set($config['timezone']);
 $_c = $config;
 

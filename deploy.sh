@@ -72,6 +72,8 @@ rsync $RSYNC_FLAGS \
     --exclude='ui/compiled/' \
     --exclude='ui/cache/' \
     --exclude='docs/' \
+    --exclude='mobile/' \
+    --exclude='tests/' \
     --exclude='qrcode/' \
     "$REPO_ROOT/" "$HOST:$DIR/overrides/"
 

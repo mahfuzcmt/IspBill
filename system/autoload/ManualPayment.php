@@ -180,6 +180,18 @@ class ManualPayment
                 'provider' => $provider, 'kind' => $cashIn ? 'cashin' : 'send'];
     }
 
+    /**
+     * The wallet that owns an SMS sender ID, or null if it is not a wallet's.
+     * Anyone can text the phone a message worded like a payment, so only an
+     * exact sender ID counts; the wording alone never recharges an account.
+     */
+    public static function walletOfSender($from)
+    {
+        $ids = ['bkash' => 'bkash', 'nagad' => 'nagad', 'rocket' => 'rocket', '16216' => 'rocket', 'upay' => 'upay'];
+        $id = strtolower(trim((string) $from));
+        return isset($ids[$id]) ? $ids[$id] : null;
+    }
+
     private static function row($trxid)
     {
         $r = ORM::for_table('tbl_manual_payments')->where('trxid', $trxid)->find_one();
@@ -196,9 +208,15 @@ class ManualPayment
         if (!$p) {
             return 'ignored';
         }
+        $wallet = self::walletOfSender($from);
         $row = self::row($p['trxid']);
         if ($row && !empty($row['sms_at'])) {
-            return 'duplicate';
+            // The wallet's own SMS replaces an unverified one with the same
+            // TrxID, so a fake message cannot block the real payment.
+            if ($wallet === null || $row['status'] !== 'pending' || self::walletOfSender($row['sms_from']) !== null) {
+                return 'duplicate';
+            }
+            $row->note = null;
         }
         if (!$row) {
             $row = ORM::for_table('tbl_manual_payments')->create();
@@ -206,12 +224,20 @@ class ManualPayment
             $row->status     = 'pending';
             $row->created_at = date('Y-m-d H:i:s');
         }
-        $row->provider      = $p['provider'];
+        $row->provider      = $wallet !== null ? $wallet : $p['provider'];
+        $row->sms_from      = mb_substr(trim((string) $from), 0, 32);
         $row->sms_amount    = $p['amount'];
         $row->sms_sender    = $p['sender'];
         $row->sms_reference = mb_substr($p['reference'], 0, 64);
         $row->sms_text      = mb_substr($text, 0, 1000);
         $row->sms_at        = date('Y-m-d H:i:s');
+
+        // Not from a wallet: keep it for the admin, but match nothing to it.
+        if ($wallet === null) {
+            $row->save();
+            self::tryApply($row);
+            return 'stored';
+        }
 
         // "Customer ID in the reference": no claim needed if it names an account.
         // A mobile number with no account yet gets one, but only when the amount
@@ -315,6 +341,11 @@ class ManualPayment
         }
         if (empty($row['sms_at'])) {
             return 'no SMS yet';
+        }
+        if (self::walletOfSender($row['sms_from']) === null) {
+            $row->note = mb_substr('SMS sender "' . $row['sms_from'] . '" is not a wallet - check the wallet app before approving', 0, 255);
+            $row->save();
+            return 'unverified sender';
         }
         if (empty($row['customer_id'])) {
             return 'no customer';
