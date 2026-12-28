@@ -12,7 +12,7 @@
 												<div class="input-group-addon">
 													<span class="fa fa-search"></span>
 												</div>
-												<input type="text" name="username" class="form-control" placeholder="{$_L['Search_by_Username']}..."
+												<input type="text" name="username" class="form-control" placeholder="Search by username or customer ID..."
 													value="{if isset($smarty.post.username)}{$smarty.post.username|escape:'html'}{/if}">
 												<select name="service_type" class="form-control" style="max-width:140px">
 													<option value="PPPoE"   {if !isset($service_type) || $service_type eq 'PPPoE'}selected{/if}>PPPoE</option>

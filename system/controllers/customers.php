@@ -69,8 +69,18 @@ switch ($action) {
         $whereParts = [];
         $params     = [];
         if ($username !== '') {
-            $whereParts[] = 'c.username LIKE ?';
-            $params[]     = '%' . $username . '%';
+            // A purely numeric search also matches the customer ID (the number
+            // customers write in the payment Reference). Usernames can be
+            // numeric too (hotspot phone numbers), so keep the username match.
+            $term = trim($username);
+            if (preg_match('/^\d{1,9}$/', $term)) {
+                $whereParts[] = '(c.username LIKE ? OR c.id = ?)';
+                $params[]     = '%' . $username . '%';
+                $params[]     = (int) $term;
+            } else {
+                $whereParts[] = 'c.username LIKE ?';
+                $params[]     = '%' . $username . '%';
+            }
         }
         if ($serviceType === 'Hotspot') {
             if (!empty($hsNames)) {
@@ -137,6 +147,11 @@ switch ($action) {
             $orderSql = 'ORDER BY (ts.last_seen IS NULL) ASC, ts.last_seen DESC, c.id DESC';
         } else {
             $orderSql = 'ORDER BY (r.expiration IS NULL) ASC, r.expiration ASC, c.id DESC';
+        }
+        // A numeric search lists the customer with that exact ID first, ahead
+        // of usernames that merely contain the digits. (int) makes it safe.
+        if ($username !== '' && preg_match('/^\d{1,9}$/', trim($username))) {
+            $orderSql = 'ORDER BY (c.id = ' . (int) trim($username) . ') DESC, ' . substr($orderSql, strlen('ORDER BY '));
         }
         $sql = "
             SELECT
