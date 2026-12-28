@@ -30,6 +30,7 @@
                                 <td>
                                     {if $r['sms_at']}
                                         <b>Tk {$r['sms_amount']}</b> from {$r['sms_sender']|default:'?'|escape}
+                                        <br><small class="text-muted">SMS from {$r['sms_from']|default:'unknown'|escape}</small>
                                         {if $r['sms_reference']}<br><small>Ref: {$r['sms_reference']|escape}</small>{/if}
                                         <br><small class="text-muted" title="{$r['sms_text']|escape}">{$r['sms_at']|truncate:16:'':true}</small>
                                     {else}
@@ -115,9 +116,9 @@
             <div class="panel-body">
                 <p><b>Customer pay page</b><br><code>{$pay_url|escape}</code></p>
                 <p><b>SMS forwarder address</b> (keep it secret)<br><code style="word-break:break-all">{$sms_url|escape}</code></p>
-                <p class="help-block">Set an SMS-forwarding app on the phone that holds the wallet SIMs to POST every incoming
-                    wallet SMS to that address, with the sender in a field named <code>from</code> and the text in
-                    <code>message</code>. A "money received" SMS whose reference is a customer ID recharges that customer
+                <p class="help-block">Install the Payment SMS app (<code>mobile/payment-sms</code>) on the phone that holds the
+                    wallet SIMs and paste that address into it. Only SMS sent by bKash, NAGAD, 16216 (Rocket) or upay can
+                    recharge automatically. A "money received" SMS whose reference is a customer ID recharges that customer
                     automatically; anything else waits in the list above.</p>
             </div>
         </div>
