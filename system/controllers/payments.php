@@ -116,7 +116,7 @@ switch ($action) {
         $ui->assign('numbers', $numbers);
         $ui->assign('plans', ORM::for_table('tbl_plans')->where('enabled', '1')->order_by_asc('type')->find_many());
         $ui->assign('sms_url', APP_URL . '/index.php?_route=api/payment-sms&token=' . $config['payment_sms_token']);
-        $ui->assign('pay_url', APP_URL . '/index.php?_route=pay');
+        $ui->assign('pay_url', APP_URL . '/pay');
         $ui->display('payments.tpl');
         break;
 }
